@@ -11,6 +11,7 @@ import {
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 
 import { AddButton } from "@/components/add-button";
+import { ProLaunch } from "@/components/dashboard/pro-launch";
 import { DataTable } from "@/components/data-table";
 import { Heading } from "@/components/heading";
 import { LogoIcon } from "@/components/logo-icon";
@@ -315,7 +316,6 @@ export function CalendarsOverview() {
         method: "get",
       });
       setData(response);
-      console.log("loading calendars...");
     } catch (error) {
       console.error("Failed to load calendars:", error);
     } finally {
@@ -419,11 +419,7 @@ export function CalendarsOverview() {
     if (!showTourHints) return;
 
     let target = null;
-    const ringClasses = [
-      "ring-2",
-      "ring-[#fb4409]",
-      "rounded-sm",
-    ];
+    const ringClasses = ["ring-2", "ring-[#fb4409]", "rounded-sm"];
 
     if (hintStep === 2) {
       target = document.querySelector('[data-default-cal-link="true"]');
@@ -482,11 +478,7 @@ export function CalendarsOverview() {
       const prev = document.querySelector(".eventkoi-cal-link-highlight");
       if (prev) {
         prev.classList.remove("eventkoi-cal-link-highlight");
-        const ringClasses = [
-          "ring-2",
-          "ring-[#fb4409]",
-          "rounded-sm",
-        ];
+        const ringClasses = ["ring-2", "ring-[#fb4409]", "rounded-sm"];
         ringClasses.forEach((cls) => prev.classList.remove(cls));
       }
       return;
@@ -495,11 +487,7 @@ export function CalendarsOverview() {
     const target = document.querySelector('[data-default-cal-link="true"]');
     if (target) {
       target.classList.add("eventkoi-cal-link-highlight");
-      const ringClasses = [
-        "ring-2",
-        "ring-[#fb4409]",
-        "rounded-sm",
-      ];
+      const ringClasses = ["ring-2", "ring-[#fb4409]", "rounded-sm"];
       ringClasses.forEach((cls) => target.classList.add(cls));
     }
   }, [showTourHints, hintStep]);
@@ -832,7 +820,7 @@ export function CalendarsOverview() {
       <div className="flex flex-col gap-8">
         <div className="mx-auto flex w-full gap-2 justify-between">
           <Heading className="eventkoi-calendars-heading">Calendars</Heading>
-          <AddButton title="Add calendar" url="/calendars/add" />
+          <AddButton title="Add calendar" url="/calendars/add" locked />
         </div>
         <DataTable
           data={data}
@@ -845,6 +833,7 @@ export function CalendarsOverview() {
           hideCategories
           hideDateRange
         />
+        <ProLaunch headline="Upgrade to access Unlimited Calendars" minimal />
       </div>
 
       {onboardingToast}

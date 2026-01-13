@@ -64,8 +64,6 @@ export function UpcomingEvents() {
 
   const fillerCount = events?.length === 1 ? 2 : events?.length === 2 ? 1 : 0;
 
-  console.log(events);
-
   return (
     <Box container>
       <Heading level={3}>Events</Heading>
@@ -81,11 +79,11 @@ export function UpcomingEvents() {
               to={`/events/${event.id}`}
             >
               <AspectRatio ratio={1.5}>
-                {event.image ? (
+                {event.image_thumb || event.image ? (
                   <div className="h-full w-full flex items-center justify-center relative">
                     <EventBadge status={event.status} />
                     <img
-                      src={event.image}
+                      src={event.image_thumb || event.image}
                       className="h-full w-full rounded-xl object-cover"
                       alt={event.title}
                     />

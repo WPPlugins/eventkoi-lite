@@ -40,8 +40,22 @@ export function generateInstances(
   for (let i = 0; i < rules.length; i++) {
     const rule = rules[i];
 
+    if (!rule?.start_date) {
+      continue;
+    }
+
     const luxonStart = DateTime.fromISO(rule.start_date, { zone: "utc" });
-    const luxonEnd = DateTime.fromISO(rule.end_date, { zone: "utc" });
+    if (!luxonStart.isValid) {
+      continue;
+    }
+
+    let luxonEnd = DateTime.fromISO(rule.end_date, { zone: "utc" });
+    if (!luxonEnd.isValid && rule.all_day) {
+      luxonEnd = luxonStart.endOf("day");
+    }
+    if (!luxonEnd.isValid) {
+      continue;
+    }
 
     const duration = luxonEnd.diff(luxonStart);
 
@@ -54,6 +68,9 @@ export function generateInstances(
       luxonStart.second,
       luxonStart.millisecond
     );
+    if (Number.isNaN(start.getTime())) {
+      continue;
+    }
 
     const end = luxonEnd.toUTC().toJSDate(); // end date in UTC
 
@@ -194,6 +211,14 @@ export function generateInstances(
       byweekday = [weekdaysMap[weekdayIndex].nth(ordinal)];
     }
 
+    let until;
+    if (rule.ends === "on") {
+      const parsedUntil = new Date(rule.ends_on);
+      if (!Number.isNaN(parsedUntil.getTime())) {
+        until = parsedUntil;
+      }
+    }
+
     const options = {
       freq:
         rule.frequency === "day"
@@ -211,7 +236,7 @@ export function generateInstances(
           : isNeverEnding
           ? MAX_INSTANCES
           : undefined,
-      until: rule.ends === "on" ? new Date(rule.ends_on) : undefined,
+      until,
       byweekday,
       bymonthday:
         rule.frequency === "month" &&
@@ -320,6 +345,20 @@ export function EventEditInstances() {
   const [instances, setInstances] = useState([]);
 
   useEffect(() => {
+    const rules = Array.isArray(event?.recurrence_rules)
+      ? event.recurrence_rules
+      : [];
+    const validRules = rules.filter((rule) => {
+      if (!rule?.start_date) return false;
+      const start = DateTime.fromISO(rule.start_date, { zone: "utc" });
+      if (!start.isValid) return false;
+      if (rule?.end_date) {
+        const end = DateTime.fromISO(rule.end_date, { zone: "utc" });
+        return end.isValid;
+      }
+      return rule?.all_day === true;
+    });
+
     const overrideArray = event?.recurrence_overrides
       ? Object.entries(event.recurrence_overrides).map(
           ([timestamp, override]) => ({
@@ -331,8 +370,13 @@ export function EventEditInstances() {
 
     const showOnlyTrashed = statusFilter === "trash";
 
+    if (!validRules.length) {
+      setInstances([]);
+      return;
+    }
+
     const newInstances = generateInstances(
-      event?.recurrence_rules,
+      validRules,
       event?.title,
       overrideArray,
       workingDays,
@@ -360,12 +404,10 @@ export function EventEditInstances() {
     }
   }, [event?.title]);
 
-  console.log(instances);
-
   return (
     <>
       <ProLaunch className="mb-8" />
-      <div className="flex flex-col w-full gap-8 pointer-events-none opacity-50 select-none">
+      <div className="flex flex-col w-full gap-8">
         <Box container>
           <Panel className="flex gap-2 p-0">
             <div className="relative flex items-center gap-2">
@@ -388,13 +430,15 @@ export function EventEditInstances() {
             </div>
           </Panel>
 
-          <EventInstancesTable
-            instances={instances}
-            isLoading={false}
-            eventId={event?.id}
-            timezone={event?.timezone}
-            status={statusFilter}
-          />
+          <div className="pointer-events-none opacity-60">
+            <EventInstancesTable
+              instances={instances}
+              isLoading={false}
+              eventId={event?.id}
+              timezone={event?.timezone}
+              status={statusFilter}
+            />
+          </div>
         </Box>
       </div>
     </>
