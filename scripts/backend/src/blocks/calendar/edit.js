@@ -6,6 +6,7 @@ import apiRequest from "@wordpress/api-fetch";
 import { InspectorControls, useBlockProps } from "@wordpress/block-editor";
 import { useEffect, useRef, useState } from "react";
 
+import { formatDate } from "@fullcalendar/core";
 import allLocales from "@fullcalendar/core/locales-all";
 import dayGridPlugin from "@fullcalendar/daygrid";
 import listPlugin from "@fullcalendar/list";
@@ -327,7 +328,17 @@ export default function Edit({
       meridiem: "short",
     }),
   };
-  const calendarTimeZone = timezone && timezone !== "local" ? timezone : null;
+  const usesMeridiem = /^en/i.test(localeToUse);
+  const resolvedLocalTz =
+    typeof window !== "undefined"
+      ? Intl.DateTimeFormat().resolvedOptions().timeZone
+      : null;
+  const calendarTimeZone =
+    timezone === "local"
+      ? resolvedLocalTz || "UTC"
+      : timezone
+      ? timezone
+      : null;
   const formatInCalendarTz = (date, options) => {
     const opts = calendarTimeZone
       ? { ...options, timeZone: calendarTimeZone }
@@ -339,6 +350,86 @@ export default function Edit({
       return new Intl.DateTimeFormat(localeToUse, options).format(date);
     }
   };
+
+  const normalizeTimeValue = (value) => {
+    if (!value) return null;
+    if (/^\d{2}:\d{2}:\d{2}$/.test(value)) {
+      return value;
+    }
+    if (/^\d{2}:\d{2}$/.test(value)) {
+      return `${value}:00`;
+    }
+    return null;
+  };
+
+  const formatSlotLabel = (date) => {
+    if (timeFormat === "24") {
+      return null;
+    }
+
+    const formatted = formatInCalendarTz(date, {
+      hour: "numeric",
+      minute: "2-digit",
+      hour12: true,
+    });
+    const withoutZeroMinutes = formatted.replace(/:00\b/, "");
+
+    if (!usesMeridiem) {
+      return withoutZeroMinutes;
+    }
+
+    return withoutZeroMinutes.replace(/\s?([ap])\.?m?$/i, (match, part) => {
+      return ` ${part.toUpperCase()}M`;
+    });
+  };
+
+  const globalDayStart = eventkoi_params?.day_start_time || "00:00";
+  const dayStartTime = calendar?.day_start_time || globalDayStart;
+  const slotMinTime = "00:00:00";
+  const slotMaxTime = "24:00:00";
+  const scrollTime = normalizeTimeValue(dayStartTime) || "07:00:00";
+  const isTimeGridView = typeof view === "string" && view.startsWith("timeGrid");
+  const startHour = parseInt(scrollTime.slice(0, 2), 10);
+  const endHour = 23; // 11pm
+  const visibleHours = Number.isFinite(startHour)
+    ? Math.max(1, endHour - startHour + 1)
+    : 17; // fallback 7 AM → 11 PM
+  const slotMinutes = 30;
+  const slotHeightMap = {
+    1: 23.9,
+    2: 24.1,
+    3: 24.2,
+    4: 24.4,
+    5: 24.6,
+    6: 24.8,
+    7: 25.0,
+    8: 25.2,
+    9: 25.5,
+    10: 25.8,
+    11: 26.2,
+    12: 26.6,
+    13: 27.2,
+    14: 27.8,
+    15: 28.6,
+    16: 29.4,
+    17: 30.7,
+    18: 32.4,
+    19: 34.6,
+    20: 38,
+    21: 43,
+    22: 54,
+    23: 89,
+  };
+  const slotHeightPx =
+    Number.isFinite(startHour) && slotHeightMap[startHour]
+      ? slotHeightMap[startHour]
+      : 25;
+  const slotsToShow = visibleHours * (60 / slotMinutes);
+  const useDefaultTimeGrid =
+    !Number.isFinite(startHour) || startHour === 0;
+  const timeGridHeight = useDefaultTimeGrid
+    ? "auto"
+    : slotsToShow * slotHeightPx;
 
   return (
     <div {...blockProps}>
@@ -388,6 +479,7 @@ export default function Edit({
           </div>
 
           <FullCalendar
+            key={timezone}
             ref={calendarRef}
             locales={allLocales}
             locale={localeToUse}
@@ -396,25 +488,65 @@ export default function Edit({
             initialView={view}
             initialDate={initialDate}
             weekends={true}
-            timeZone={timezone}
+            timeZone={calendarTimeZone || "UTC"}
             firstDay={days[startday]}
             eventColor={eventColor}
             headerToolbar={false}
-            contentHeight="auto"
-            expandRows={true}
-            height="auto"
+            contentHeight={isTimeGridView ? timeGridHeight : "auto"}
+            expandRows={!isTimeGridView}
+            height={isTimeGridView ? timeGridHeight : "auto"}
+            slotMinTime={slotMinTime}
+            slotMaxTime={slotMaxTime}
+            scrollTime={scrollTime}
+            scrollTimeReset={false}
             eventTimeFormat={eventTimeFormat}
+            slotLabelContent={(args) => {
+              const label = formatSlotLabel(args.date);
+              return label ? <span>{label}</span> : null;
+            }}
             dayHeaderContent={(args) => {
               const { date, view } = args;
-              const dayName = formatInCalendarTz(date, { weekday: "short" });
+              const headerTz = view?.calendar?.getOption("timeZone") || "UTC";
+              const dayName = formatDate(date, {
+                weekday: "short",
+                locale: localeToUse,
+                timeZone: headerTz,
+              });
 
               // For week/day views → two lines: weekday + bold number
               if (view.type.startsWith("timeGrid")) {
-                const dayNum = formatInCalendarTz(date, { day: "numeric" });
+                const dayNum = formatDate(date, {
+                  day: "numeric",
+                  locale: localeToUse,
+                  timeZone: headerTz,
+                });
+                const dayKey = formatDate(date, {
+                  year: "numeric",
+                  month: "2-digit",
+                  day: "2-digit",
+                  timeZone: headerTz,
+                });
+                const todayKey = formatDate(new Date(), {
+                  year: "numeric",
+                  month: "2-digit",
+                  day: "2-digit",
+                  timeZone: headerTz,
+                });
+                const isToday = dayKey === todayKey;
                 return (
                   <div className="flex flex-col items-center leading-tight">
-                    <span>{dayName}</span>
-                    <span className="font-semibold text-base">{dayNum}</span>
+                    <span className={isToday ? "font-semibold" : undefined}>
+                      {dayName}
+                    </span>
+                    <span
+                      className={
+                        isToday
+                          ? "mt-0.5 inline-flex min-h-[2rem] min-w-[2rem] items-center justify-center rounded-full bg-muted px-2 text-base font-semibold"
+                          : "mt-0.5 inline-flex min-h-[2rem] min-w-[2rem] items-center justify-center rounded-full bg-transparent px-2 text-base font-semibold"
+                      }
+                    >
+                      {dayNum}
+                    </span>
                   </div>
                 );
               }
@@ -436,6 +568,12 @@ export default function Edit({
 
               loadEventsForView(start, end, id);
               setCurrentDate(view.currentStart);
+              if (view.type.startsWith("timeGrid")) {
+                setTimeout(() => {
+                  const api = calendarRef?.current?.getApi?.();
+                  api?.scrollToTime?.(scrollTime);
+                }, 0);
+              }
 
               // Trigger popover re-render
               if (popoverRootRef.current && popoverMountRef.current) {

@@ -104,6 +104,7 @@ class Init {
 			\EventKoi\API\REST::class,
 			\EventKoi\Core\Pretty_Instance_URLs::class,
 			\EventKoi\Core\Elementor_Widgets::class,
+			\EventKoi\Core\Beaver_Modules::class,
 		);
 	}
 
@@ -123,7 +124,6 @@ class Init {
 		return array(
 			\EventKoi\Admin\Menus::class,
 			\EventKoi\Admin\Redirects::class,
-			\EventKoi\Admin\Notices::class,
 			\EventKoi\Admin\Scripts::class,
 		);
 	}

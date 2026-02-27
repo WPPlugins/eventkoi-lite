@@ -72,6 +72,7 @@ class Calendar {
 			'display'       => self::get_display(),
 			'timeframe'     => self::get_timeframe(),
 			'startday'      => self::get_startday(),
+			'day_start_time' => self::get_day_start_time(),
 			'shortcode'     => self::get_shortcode(),
 			'color'         => self::get_color(),
 			'default_month' => self::get_default_month(),
@@ -223,6 +224,22 @@ class Calendar {
 	}
 
 	/**
+	 * Get calendar day start time.
+	 *
+	 * @return string
+	 */
+	public static function get_day_start_time() {
+		$start_time = get_term_meta( self::$calendar_id, 'day_start_time', true );
+
+		if ( empty( $start_time ) ) {
+			$settings   = \EventKoi\Core\Settings::get();
+			$start_time = ! empty( $settings['day_start_time'] ) ? $settings['day_start_time'] : '07:00';
+		}
+
+		return apply_filters( 'eventkoi_get_calendar_day_start_time', $start_time, self::$calendar_id, self::$calendar );
+	}
+
+	/**
 	 * Get color.
 	 */
 	public static function get_color() {
@@ -318,16 +335,20 @@ class Calendar {
 
 		do_action( 'eventkoi_before_update_calendar_meta', $meta, self::$calendar_id, self::$calendar );
 
-		$display       = ! empty( $meta['display'] ) ? sanitize_text_field( $meta['display'] ) : 'calendar';
-		$timeframe     = ! empty( $meta['timeframe'] ) ? sanitize_text_field( $meta['timeframe'] ) : 'month';
-		$startday      = ! empty( $meta['startday'] ) ? sanitize_text_field( $meta['startday'] ) : 'monday';
-		$color         = ! empty( $meta['color'] ) ? sanitize_text_field( $meta['color'] ) : eventkoi_default_calendar_color();
-		$default_month = ! empty( $meta['default_month'] ) ? sanitize_text_field( $meta['default_month'] ) : '';
-		$default_year  = ! empty( $meta['default_year'] ) ? sanitize_text_field( $meta['default_year'] ) : '';
+		$display        = ! empty( $meta['display'] ) ? sanitize_text_field( $meta['display'] ) : 'calendar';
+		$timeframe      = ! empty( $meta['timeframe'] ) ? sanitize_text_field( $meta['timeframe'] ) : 'month';
+		$startday       = ! empty( $meta['startday'] ) ? sanitize_text_field( $meta['startday'] ) : 'monday';
+		$day_start_time = ! empty( $meta['day_start_time'] ) ? sanitize_text_field( $meta['day_start_time'] ) : '';
+		$color          = ! empty( $meta['color'] ) ? sanitize_text_field( $meta['color'] ) : eventkoi_default_calendar_color();
+		$default_month  = ! empty( $meta['default_month'] ) ? sanitize_text_field( $meta['default_month'] ) : '';
+		$default_year   = ! empty( $meta['default_year'] ) ? sanitize_text_field( $meta['default_year'] ) : '';
 
 		update_term_meta( self::$calendar_id, 'display', (string) $display );
 		update_term_meta( self::$calendar_id, 'timeframe', (string) $timeframe );
 		update_term_meta( self::$calendar_id, 'startday', (string) $startday );
+		if ( '' !== $day_start_time ) {
+			update_term_meta( self::$calendar_id, 'day_start_time', (string) $day_start_time );
+		}
 		update_term_meta( self::$calendar_id, 'color', (string) $color );
 		update_term_meta( self::$calendar_id, 'default_month', (string) $default_month );
 		update_term_meta( self::$calendar_id, 'default_year', (string) $default_year );
@@ -452,11 +473,13 @@ class Calendar {
 		$args = wp_parse_args(
 			$args ?? array(),
 			array(
-				'per_page' => -1,
-				'include'  => array(),
-				'page'     => 1,
-				'orderby'  => 'modified',
-				'order'    => 'DESC',
+				'per_page'    => -1,
+				'include'     => array(),
+				'page'        => 1,
+				'orderby'     => 'modified',
+				'order'       => 'DESC',
+				'max_results' => 0,
+				'post_status' => array( 'publish' ),
 			)
 		);
 
@@ -472,15 +495,27 @@ class Calendar {
 		}
 
 		// Normalize query vars.
-		$per_page = isset( $args['per_page'] ) ? (int) $args['per_page'] : -1;
-		$per_page = ( 0 === $per_page ) ? -1 : $per_page;
-		$paged    = max( 1, (int) $args['page'] );
-		$orderby  = sanitize_key( $args['orderby'] );
-		$order    = strtoupper( $args['order'] );
+		$per_page    = isset( $args['per_page'] ) ? (int) $args['per_page'] : -1;
+		$per_page    = ( 0 === $per_page ) ? -1 : $per_page;
+		$paged       = max( 1, (int) $args['page'] );
+		$orderby     = sanitize_key( $args['orderby'] );
+		$order       = strtoupper( $args['order'] );
+		$max_results = max( 0, (int) $args['max_results'] );
+		$post_status = isset( $args['post_status'] ) ? (array) $args['post_status'] : array( 'publish' );
 
-		$allowed_orderby = array( 'modified', 'date', 'title', 'start_date', 'event_start' );
+		$allowed_orderby = array( 'modified', 'date_modified', 'date', 'publish_date', 'title', 'start_date', 'event_start', 'upcoming' );
 		if ( ! in_array( $orderby, $allowed_orderby, true ) ) {
 			$orderby = 'modified';
+		}
+
+		if ( 'date_modified' === $orderby ) {
+			$orderby = 'modified';
+		}
+		if ( 'publish_date' === $orderby ) {
+			$orderby = 'date';
+		}
+		if ( 'start_date' === $orderby ) {
+			$orderby = 'event_start';
 		}
 
 		// Map custom orderby values to valid WP_Query keys.
@@ -492,7 +527,7 @@ class Calendar {
 		// Build query arguments.
 		$query_args = array(
 			'post_type'      => 'eventkoi_event',
-			'post_status'    => 'publish',
+			'post_status'    => $post_status,
 			// Fetch all base events; pagination occurs after recurrence expansion.
 			'posts_per_page' => -1,
 			'orderby'        => $post_orderby,
@@ -772,6 +807,28 @@ class Calendar {
 		}
 
 		$results = array_values( $results );
+
+		if ( 'upcoming' === $orderby ) {
+			usort(
+				$results,
+				static function ( $a, $b ) use ( $order ) {
+					$a_ts = ! empty( $a['start'] ) ? strtotime( $a['start'] ) : 0;
+					$b_ts = ! empty( $b['start'] ) ? strtotime( $b['start'] ) : 0;
+					if ( $a_ts === $b_ts ) {
+						return 0;
+					}
+					if ( 'ASC' === $order ) {
+						return ( $a_ts < $b_ts ) ? -1 : 1;
+					}
+					return ( $a_ts > $b_ts ) ? -1 : 1;
+				}
+			);
+		}
+
+		if ( $max_results > 0 ) {
+			$results = array_slice( $results, 0, $max_results );
+		}
+
 		$total   = count( $results );
 
 		if ( $per_page > -1 ) {
