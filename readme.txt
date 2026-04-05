@@ -1,120 +1,133 @@
-== Event Koi Lite - Events Calendar Plugin for WordPress ==
+== Event Koi Lite - Events Calendar & Event Management Plugin for WordPress ==
 Contributors: eventkoi, lesleysim, ahmedfouaddev
 Donate link: https://donate.stripe.com/fZubJ1auN86Y1PU8cSdUY01
-Tags: events calendar, calendar, event, events, event list
-Requires at least: 6.7  
-Tested up to: 6.9 
-Requires PHP: 8.0  
-Stable tag: 1.3.0.2
+Tags: event calendar, event management, event registration, rsvp, events
+Requires at least: 6.7
+Tested up to: 6.9
+Requires PHP: 8.0
+Stable tag: 1.3.0.3
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
-Events calendar plugin for WordPress. Simple, clean event management. Display events as a calendar, list, or grid.
+A modern, lightweight WordPress events calendar plugin. Create an events calendar or event list, manage event registration and RSVPs, and track
+attendees.
 
 == Description ==
 
-Create and manage events with EventKoi Lite, a free events calendar plugin for WordPress.
-This modern, easy-to-use WordPress events calendar plugin lets you schedule unlimited in-person and virtual events and display them using flexible calendar and event list views.
-Easily embed your events calendar anywhere on your WordPress site using blocks, shortcodes, and dynamic tags.
+**EventKoi Lite is a modern WordPress events calendar plugin** built for site owners who are tired of bloated, outdated event management plugins from a decade ago. Create and manage in-person and virtual events, display a beautiful events calendar or event list, and handle event registration and attendee management, all from a clean, intuitive admin.
 
-## The best events calendar plugin for WordPress
+✓ **Events calendar & event list** — Display events in a calendar, list, or
+  grid view using blocks, shortcodes, Elementor, or Beaver Builder
+✓ **Event registration & RSVP** — Let attendees register for events, manage
+  capacity, and check in with QR codes
+✓ **Attendee management** — Export your attendee list and manage check-ins
+  from your WordPress admin
+✓ **In-person and virtual events** — Supports Google Maps for venues and
+  auto-detects visitor timezone for virtual and international events
+✓ **Google Calendar, iCal & Outlook sync** — Let attendees add events to
+  their own calendar with one click
+✓ **Accessible & responsive** — Keyboard navigation, ARIA labels, and a
+  fully mobile-friendly events calendar
+✓ **Event SEO** — Automatic JSON-LD structured data markup so your events
+  appear in Google search results and rich snippets
+✓ **Blocks, shortcodes & page builders** — Works with Gutenberg, Elementor,
+  and Beaver Builder out of the box
+✓ Secure, well-built code that follows WordPress coding standards
+✓ Active development, responsive support, and thorough documentation
 
-Why choose EventKoi Lite as your WordPress events calendar plugin?
-✓ Free plugin with [EventKoi Pro](https://eventkoi.com/?utm_source=pluginreadme-description&utm_medium=web&utm_campaign=16-12-25) available.
-✓ Simple, clean event management without the bloat.
-✓ Fully customizable WordPress event page template.
-✓ Free Elementor events calendar widget
-✓ Extensible, developer-friendly.
-✓ Actively maintained with excellent support and amazing documentation.
-
-## How to add events to a WordPress site with EventKoi
-
-Events are created inside EventKoi with a modern, simple UI.
-[See step-by-step guide on creating events with EventKoi (with screenshots).](https://eventkoi.com/docs/knowledge-base/create-your-first-event/?utm_source=pluginreadme-description&utm_medium=web&utm_campaign=16-12-25)
-
-**Event features:**
-
-- Events are a custom post type.
-- Add multiple event days, each with a separate time. 
-- Create unlimited in-person and virtual events.
-- Easily embed Google map. No API needed.
-- Date, time and timezone follows WordPress site.
-- Localisation-ready.
-- Fully customisable WordPress event page template in the block editor
-
-## How to add an events calendar to a WordPress site with EventKoi
-
-Embed an EventKoi calendar using shortcodes or the EventKoi Events Calendar block.
-[See step-by-step guide on embedding a calendar to your site (with screenshots).](https://eventkoi.com/docs/knowledge-base/how-to-add-a-calendar-to-your-site/?utm_source=pluginreadme-description&utm_medium=web&utm_campaign=16-12-25)
-
-**Calendar features:**
-
-- Calendars are a separate taxonomy.
-- Calendars are fully accessible with ARIA labels and keyboard navigation.
-- Auto-detect timezone of site visitors (visitors see events in their own timezone - great for virtual events!)
-- Customise calendar slug
-- Add event to calendar (Google Calendar, iCalendar, Outlook 365, Outlook Live)
-- Share event (Whatsapp, Instagram, Email, Facebook, X, Linkedin, Link)
-- Select 12/24 hour clock
-- Choose specific month and year to display
-- Select which day the week starts on
-
-## How to display an events list in WordPress with EventKoi
-
-Any events calendar can be viewed as a events list or grid. Display an events list using shortcodes, or the Event Query Loop block.
-[See step-by-step guide on using the Event Query Loop block to add an events list to your site.]((https://eventkoi.com/docs/knowledge-base/how-to-use-the-ek-event-query-loop-block/?utm_source=pluginreadme-description&utm_medium=web&utm_campaign=16-12-25))
-
-**Events list features:**
-
-- Display events list or grid
-- With the Event Query Loop block you can display events list based on:
-	- Date range
-	- Sort by start date, event name
-
-## How to customize a WordPress event page template with EventKoi
-EventKoi Lite comes with a fully customisable event template. You can add event data and design the template from scratch without code in the block editor.
-[See step-by-step guide on customising a WordPress events template (with screenshots and video).](https://eventkoi.com/docs/knowledge-base/how-to-customise-the-default-events-template/?utm_source=pluginreadme-description&utm_medium=web&utm_campaign=16-12-25)
-
-**Template features:**
-
-- Add dynamic data via [meta keys](https://eventkoi.com/docs/knowledge-base/meta-keys-list/?utm_source=pluginreadme-description&utm_medium=web&utm_campaign=16-12-25) or [shortcodes](https://eventkoi.com/docs/knowledge-base/shortcodes/?utm_source=pluginreadme-description&utm_medium=web&utm_campaign=16-12-25).
-- Fully customisable without code.
+**Need recurring events, unlimited calendars, and custom fields? [Upgrade to EventKoi Pro →](https://eventkoi.com/pricing)**
 
 
-## Free integrations in EventKoi Lite
+##Event management
 
-- Elementor: [Calendar widget](https://eventkoi.com/docs/knowledge-base/eventkoi-calendar-widget-for-elementor/?utm_source=pluginreadme-description&utm_medium=web&utm_campaign=16-12-25) and [Event widget](https://eventkoi.com/docs/knowledge-base/eventkoi-event-widget-for-elementor/?utm_source=pluginreadme-description&utm_medium=web&utm_campaign=16-12-25)
-- More page builder and form builder integrations coming soon!
+- Add multiple event days, each with its own start and end time
+- Create in-person events with Google Maps venue embedding
+- Create virtual events with automatic visitor timezone detection
+- Use your WordPress site's date, time, and timezone settings
+- Customize event page templates in the block editor
+- Localization-ready for
 
-## EventKoi Pro - Advanced events calendar features
+
+###Events Calendar & Event Listing
+
+- Embed an events calendar using a block, shortcode, Elementor
+  widget, or Beaver Builder module
+- Display an event listing as a list or grid view
+- Filter events by date range or calendar
+- Accessible calendar views with full keyboard navigation and ARIA labels
+- Fully responsive and mobile-friendly for all screen sizes
+- Set the calendar's starting day of the week
+- Choose 12 or 24-hour time display
+- Organize all your events under your events calendar. Upgrade to Pro for multiple calendars to segment events by category, location, or type
+
+
+## Event Registration & RSVP Management
+
+- Set event capacity and display remaining spots to encourage signups
+- Let attendees submit and update their event registration (RSVP)
+- Send automated confirmation emails with check-in codes
+- Manage attendee registration and check-ins from WordPress admin
+- Export your full attendee list
+
+
+## Calendar Sync & Sharing
+
+- Let visitors add events to Google Calendar, iCalendar, Outlook 365,
+  or Outlook Live
+- Auto-detect visitor timezone for virtual and international events
+- Social sharing built in
+
+
+## Event SEO & Structured Data
+
+EventKoi Lite automatically outputs JSON-LD structured data for every event, helping your events appear in Google Search rich results and event snippets. Structured data is built in, no configuration needed.
+
+
+## Page Builder Integrations
+
+- **Elementor:** Embed an events calendar or event data using native
+  Elementor widgets
+- **Beaver Builder:** Embed an events calendar or event data using native
+  Beaver Builder modules
+
+
+## Block editor and shortcode support
+- **Shortcode builder:** Build shortcodes with multiple queries to display a calendar or list of events
+- **Block Editor:** Add an events calendar, event query loop block or event data block directly in the WordPress editor
+
+
+##Get advanced features with EventKoi Pro
 
 - **Recurring events**
-	- Create advanced rules for events that repeat daily, weekly, monthly, yearly, 
-	-  Edit individual event instances (custom name, location, description, and more)
-	- Includes event series page
-	- [See step-by-step guide on creating recurring events with EventKoi Pro](https://eventkoi.com/docs/knowledge-base/creating-recurring-events/?utm_source=pluginreadme-description&utm_medium=web&utm_campaign=16-12-25)
-- **Unlimited calendars**
-	- Segment your events by calendar (e.g. free events vs paid events) and colour.
-- **Advanced Elementor events calendar integration**
-	-  Use [dynamic tags](https://eventkoi.com/docs/knowledge-base/dynamic-event-tags-for-elementor/?utm_source=pluginreadme-description&utm_medium=web&utm_campaign=16-12-25) and [Elementor Loop Grid widget](https://elementor.com/help/loop-grid/?utm_source=EventKoi-Lite&utm_medium=pluginreadme) to build custom events lists in Elementor.
+	- Create advanced rules for events that repeat daily, weekly, monthly, yearly,
+	- Edit individual event instances (custom name, location, description, and more)
+	- Automatically create a dedicated event series page
+- **Custom fields**
+	- Add custom fields and field groups to any event
+- **Multiple event calendars**
+	- Lite includes one calendar. Pro unlocks unlimited calendars so you can segment events by type, department,
+  location, or audience
+- **Advanced Elementor and Beaver Builder integrations**
+	-  Build custom templates and use Loop features to build queryable event lists.
 - **Priority support**
 - **30-day money-back guarantee**
+**[Get EventKoi Pro →](https://eventkoi.com/pricing)**
 
 ## Helpful links
 
 -  [EventKoi documentation](https://eventkoi.com/docs/?utm_source=pluginreadme-helpfullink&utm_medium=web&utm_campaign=16-12-25)
 - [EventKoi blog](https://eventkoi.com/blog/?utm_source=pluginreadme-helpfullink&utm_medium=web&utm_campaign=16-12-25)
-- [Get help from our Support Forum](https://wordpress.org/support/plugin/eventkoi-lite/) (please check existing threads before starting a new one)
+- [Support Forum](https://wordpress.org/support/plugin/eventkoi-lite/) (please check existing threads before starting a new one)
 - [Contact us](https://eventkoi.com/contact/?utm_source=pluginreadme-helpfullink&utm_medium=web&utm_campaign=16-12-25) (for non-support related questions)
 
 ## Screenshots
 
 1. Calendar view
-2. Site visitors can add an event to calendar 
-3. Site visitors can share an event via social media and email
-4. Calendars come with auto timezone detection, timezone switcher, and 12/24 hour clock
-5. Events list
+2. Site visitors can add an event to their own calendar
+3. Site visitors can share events via social media and email
+4. Calendars come with timezone detection, timezone switcher, and 12/24 hour clock
+5. Events list view
 6. Events management in WP Admin
-7. Create event UI
+7. Create event settings
 
 == Installation ==
 
@@ -129,7 +142,7 @@ Installing EventKoi Lite is easy.
 
 = Configuring your events calendar =
 
-1. Once the plugin is activated, head to Events, then Settings. 
+1. Once the plugin is activated, head to Events, then Settings.
 2. From there you can configure when you week starts, your working days, and 12/24-hour clock.
 
 = Create your first event =
@@ -148,26 +161,39 @@ There, you will see 3 ways to embed the calendar into your site:
 
 == Frequently Asked Questions ==
 
-= My calendar or event page shows "Page not found."
-Go to Settings > Permalinks and click Save Changes to refresh rewrite rules.
-
 = Does it work with block themes and classic themes?
 Yes. EventKoi Lite works with both block and classic themes. You can use our blocks or shortcodes to build your events calendar.
 
-= Can I customize the event template?
-Yes. If you're using a block theme, you can go to Appearance > Editor > Templates and customise the Event template. If you're using a classic theme, you can edit the template files. 
+= Can I display a responsive events calendar on mobile? =
+Yes. The EventKoi events calendar is fully responsive and mobile-friendly, and
+includes accessible keyboard navigation and ARIA labels.
 
-= Does EventKoi Lite include recurring events?
-[Recurring events](https://eventkoi.com/docs/knowledge-base/creating-recurring-events/?utm_source=pluginreadme-faq&utm_medium=web&utm_campaign=16-12-25) is only available in EventKoi Pro. 
-
-= Does EventKoi Lite include ticketing?
-Coming in 2026!
-
-= Can I display an events list instead of a calendar? =
-Yes. You can display an event list using [shortcodes](https://eventkoi.com/docs/knowledge-base/shortcodes/?utm_source=pluginreadme-faq&utm_medium=web&utm_campaign=16-12-25) or the [Event Query Loop block](https://eventkoi.com/docs/knowledge-base/how-to-use-the-ek-event-query-loop-block/?utm_source=pluginreadme-faq&utm_medium=web&utm_campaign=16-12-25).
+= Does EventKoi Lite include recurring events? =
+Recurring events are available in EventKoi Pro. Pro supports daily, weekly,
+monthly, and yearly recurring events with advanced rules.
 
 = Does EventKoi Lite support virtual events and timezones? =
-Yes. You can create virtual events, and the events calendar can auto-detect visitor timezone so visitors see events in their own timezone.
+Yes. You can create virtual events, and the events calendar automatically
+detects your visitor's timezone so they always see events in their local time.
+
+= Does EventKoi Lite support event registration? =
+Yes. EventKoi Lite includes an RSVP and event registration system. Set
+capacity, collect attendee sign-ups, send confirmation emails with QR codes,
+and manage check-ins from your WordPress admin.
+
+= Does EventKoi Lite include ticketing and paid events? =
+Paid event ticketing is coming soon in 2026. In the meantime, EventKoi Lite handles
+free event registration and RSVP management.
+
+= My calendar or event page shows "Page not found."
+Go to Settings > Permalinks and click Save Changes to refresh rewrite rules.
+
+= Can I customize the event template?
+Yes. If you're using a block theme, you can go to Appearance > Editor > Templates and customise the Event template. If you're using a classic theme, you can edit the template files.
+
+= Does EventKoi Lite help my events appear in Google Search? =
+Yes. EventKoi Lite automatically adds JSON-LD structured data markup to every event page. This helps Google understand your events and can display them as rich results in search. No setup required.
+
 
 == External services ==
 
@@ -176,6 +202,9 @@ It sends your configured Google Maps API key (if provided) along with requests m
 This service is provided by Google LLC: [Terms of Service](https://cloud.google.com/maps-platform/terms), [Privacy Policy](https://policies.google.com/privacy).
 
 == Changelog ==
+
+= 1.3.0.3 – Time Format Fix – 2026-03-27 =
+* Fix: Fixed 12/24-hour time format setting not being respected across event pages, calendar views, admin UI, and auto-detect timezone display.
 
 = 1.3.0.2 – Fixes & Improvements – 2026-03-21 =
 * Fix: Fixed pagination on single event pages being incorrectly redirected by WordPress canonical URL handling (affects Beaver Builder loop pagination).
