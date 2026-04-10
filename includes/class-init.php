@@ -17,6 +17,8 @@ use EventKoi\Core\Tables\Customers;
 use EventKoi\Core\Tables\Order_Notes;
 use EventKoi\Core\Tables\Recurrence_Overrides;
 use EventKoi\Core\Tables\Rsvps;
+use EventKoi\Core\Tables\Tickets;
+use EventKoi\Core\Tables\Ticket_Orders;
 
 // Exit if accessed directly.
 if ( ! defined( 'ABSPATH' ) ) {
@@ -101,10 +103,15 @@ class Init {
 			\EventKoi\Core\QR_Checkin::class,
 			\EventKoi\Core\Bindings::class,
 			\EventKoi\Core\ICal::class,
+			\EventKoi\Core\Orders::class,
+			\EventKoi\Core\WooCommerce_Checkout::class,
 			\EventKoi\API\REST::class,
 			\EventKoi\Core\Pretty_Instance_URLs::class,
 			\EventKoi\Core\Elementor_Widgets::class,
 			\EventKoi\Core\Beaver_Modules::class,
+			\EventKoi\Core\TEC_Importer::class,
+			\EventKoi\Core\ICS_Importer::class,
+			\EventKoi\Core\URL_Importer::class,
 		);
 	}
 
@@ -140,6 +147,11 @@ class Init {
 						Customers::class,
 						Recurrence_Overrides::class,
 						Rsvps::class,
+						Orders::class,
+						Charges::class,
+						Order_Notes::class,
+						Tickets::class,
+						Ticket_Orders::class,
 					)
 				);
 			}

@@ -1,35 +1,25 @@
 import { cn } from "@/lib/utils";
-import apiRequest from "@wordpress/api-fetch";
 import { useEffect, useState } from "react";
 import { createSearchParams, Link, useSearchParams } from "react-router-dom";
 
 export function StatusFilters({ statusFilters, base, data, counts }) {
   const [searchParams] = useSearchParams();
   const [countsState, setCountsState] = useState({});
+  const formatNumber = (value) => Number(value || 0).toLocaleString();
 
   const queryStatus = searchParams.get("status");
   const eventStatus = searchParams.get("event_status");
   const calStatus = searchParams.get("calendar");
   const from = searchParams.get("from");
   const to = searchParams.get("to");
+  const perPage = searchParams.get("per_page");
+  const search = searchParams.get("search");
 
   useEffect(() => {
     if (counts && Object.keys(counts).length) {
       setCountsState(counts);
-      return;
     }
-
-    if (base === "events" && typeof window !== "undefined") {
-      const apiBase = window?.eventkoi_params?.api || "/wp-json/eventkoi/v1";
-      const url = `${apiBase}/get_event_counts`;
-
-      apiRequest({ path: url, method: "GET" })
-        .then(setCountsState)
-        .catch((err) => {
-          console.warn("Could not fetch event counts:", err);
-        });
-    }
-  }, [base, counts]);
+  }, [counts]);
 
   return (
     <>
@@ -45,9 +35,14 @@ export function StatusFilters({ statusFilters, base, data, counts }) {
         if (calStatus) params.calendar = calStatus;
         if (from) params.from = from;
         if (to) params.to = to;
+        if (perPage) params.per_page = perPage;
+        if (search) params.search = search;
 
+        const hasCounts = !!countsState && Object.keys(countsState).length > 0;
         const count =
-          base === "events" && !status.hideCount
+          !status.hideCount &&
+          hasCounts &&
+          Object.prototype.hasOwnProperty.call(countsState, status.key)
             ? countsState?.[status.key] ?? 0
             : "";
 
@@ -58,6 +53,7 @@ export function StatusFilters({ statusFilters, base, data, counts }) {
               pathname: "/" + base,
               search: createSearchParams(params).toString(),
             }}
+            {...(selected ? { "aria-current": "page" } : {})}
             className={cn(
               "flex items-center hover:underline hover:decoration-dotted underline-offset-4 text-foreground",
               selected &&
@@ -65,7 +61,9 @@ export function StatusFilters({ statusFilters, base, data, counts }) {
             )}
           >
             {status.title}
-            {count !== "" && <span className="ml-1">({count})</span>}
+            {count !== "" && (
+              <span className="ml-1">({formatNumber(count)})</span>
+            )}
           </Link>
         );
       })}

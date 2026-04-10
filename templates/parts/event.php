@@ -13,7 +13,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 ?>
 <!-- wp:group {"className":"eventkoi-front eventkoi-legacy","style":{"spacing":{"margin":{"top":"40px","bottom":"40px"},"blockGap":"30px","padding":{"right":"0","left":"0"}}},"layout":{"type":"constrained","wideSize":"1100px","contentSize":"1100px"}} -->
-<div class="wp-block-group eventkoi-front eventkoi-legacy" style="margin-top:40px;margin-bottom:40px;padding-right:0;padding-left:0"><!-- wp:columns {"style":{"spacing":{"blockGap":{"top":"0","left":"var:preset|spacing|30"}}}} -->
+<div class="wp-block-group eventkoi-front eventkoi-legacy" style="margin-top:40px;margin-bottom:40px;padding-right:30px;padding-left:30px"><!-- wp:columns {"style":{"spacing":{"blockGap":{"top":"0","left":"var:preset|spacing|30"}}}} -->
 <div class="wp-block-columns"><!-- wp:column {"width":"65%","style":{"spacing":{"blockGap":"0","padding":{"top":"0","bottom":"0"}}}} -->
 <div class="wp-block-column" style="padding-top:0;padding-bottom:0;flex-basis:65%"><!-- wp:paragraph -->
 <p>← See all events in event_calendar_link</p>
@@ -31,7 +31,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 <!-- /wp:button -->
 
 <!-- wp:button {"backgroundColor":"base-2","textColor":"contrast-2","className":"is-style-outline","style":{"border":{"radius":"10px","color":"#dcdcdc","width":"1px"},"spacing":{"padding":{"left":"20px","right":"20px","top":"10px","bottom":"10px"}},"elements":{"link":{"color":{"text":"var:preset|color|contrast-2"}}}},"fontSize":"small"} -->
-<div class="wp-block-button is-style-outline"><a class="wp-block-button__link has-contrast-2-color has-base-2-background-color has-text-color has-background has-link-color has-border-color has-small-font-size has-custom-font-size wp-element-button" href="#event-share" style="border-color:#dcdcdc;border-width:1px;border-radius:10px;padding-top:10px;padding-right:20px;padding-bottom:10px;padding-left:20px"><img class="wp-image-10184" style="width: 13px;" src="<?php echo esc_url( eventkoi_get_template_asset( 'share.png' ) ); ?>" alt=""> Share</a></div>
+<div class="wp-block-button is-style-outline"><a class="wp-block-button__link has-contrast-2-color has-base-2-background-color has-text-color has-background has-link-color has-border-color has-small-font-size has-custom-font-size wp-element-button" href="#event-share" style="border-color:#dcdcdc;border-width:1px;border-radius:10px;padding-top:10px;padding-right:20px;padding-bottom:10px;padding-left:20px"><img class="wp-image-10184" style="width: 13px;" src="<?php echo esc_url( eventkoi_get_template_asset( 'share.png' ) ); ?>" alt="" aria-hidden="true"> Share</a></div>
 <!-- /wp:button --></div>
 <!-- /wp:buttons --></div>
 <!-- /wp:column --></div>
@@ -40,12 +40,14 @@ if ( ! defined( 'ABSPATH' ) ) {
 <!-- wp:columns {"style":{"spacing":{"blockGap":{"left":"30px"}}}} -->
 <div class="wp-block-columns"><!-- wp:column {"width":"65%","style":{"spacing":{"blockGap":"10px"}}} -->
 <div class="wp-block-column" style="flex-basis:65%"><!-- wp:image {"sizeSlug":"large","metadata":{"bindings":{"url":{"source":"core/post-meta","args":{"key":"event_image_url"}}}},"style":{"border":{"radius":"20px"}}} -->
-<figure class="wp-block-image size-large has-custom-border"><img alt="" style="border-radius:20px"/></figure>
+<figure class="wp-block-image size-large has-custom-border"><img alt="<?php echo esc_attr( get_the_title() ); ?>" style="border-radius:20px"/></figure>
 <!-- /wp:image -->
 
 <!-- wp:paragraph {"metadata":{"bindings":{"content":{"source":"core/post-meta","args":{"key":"event_details"}}}}} -->
 <p></p>
-<!-- /wp:paragraph --></div>
+<!-- /wp:paragraph -->
+
+</div>
 <!-- /wp:column -->
 
 <!-- wp:column {"width":"35%","style":{"spacing":{"blockGap":"30px"}}} -->
@@ -83,9 +85,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 <!-- /wp:columns --></div>
 <!-- /wp:group -->
 
-<!-- wp:shortcode -->
-[eventkoi_rsvp]
-<!-- /wp:shortcode -->
+<!-- wp:paragraph {"metadata":{"bindings":{"content":{"source":"core/post-meta","args":{"key":"event_ticket_rsvp"}}}}} -->
+<p></p>
+<!-- /wp:paragraph -->
 
 <!-- wp:paragraph {"metadata":{"bindings":{"content":{"source":"core/post-meta","args":{"key":"event_gmap"}}}}} -->
 <p></p>

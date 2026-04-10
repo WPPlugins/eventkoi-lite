@@ -118,8 +118,42 @@ class Events {
 			'number'       => absint( $request->get_param( 'number' ) ),
 		);
 
+		// Dashboard shortcut: try upcoming → live → ongoing and return first non-empty set.
+		$dashboard_events = $request->get_param( 'dashboard_events' );
+		if ( ! empty( $dashboard_events ) ) {
+			$number = ! empty( $params['number'] ) ? $params['number'] : 3;
+			foreach ( array( 'upcoming', 'live', 'ongoing' ) as $try_status ) {
+				$try_params                 = $params;
+				$try_params['event_status'] = $try_status;
+				$try_params['number']       = $number;
+				$result = Query::get_events( array_filter( $try_params ) );
+				$items  = is_array( $result ) && isset( $result['items'] ) ? $result['items'] : $result;
+				if ( ! empty( $items ) ) {
+					return rest_ensure_response( $items );
+				}
+			}
+			return rest_ensure_response( array() );
+		}
+
 		// Retrieve events using the Query class.
 		$response = Query::get_events( array_filter( $params ) );
+
+		// Optionally include status counts to avoid a separate API call.
+		$include_counts = $request->get_param( 'include_counts' );
+		if ( ! empty( $include_counts ) ) {
+			$count_params = array(
+				'event_status' => $params['event_status'],
+				'calendar'     => $params['calendar'],
+				'from'         => $params['from'],
+				'to'           => $params['to'],
+				'status_only'  => true,
+			);
+
+			$response = array(
+				'items'  => $response,
+				'counts' => Query::get_counts( array_filter( $count_params ) ),
+			);
+		}
 
 		// Ensure the response is properly formatted.
 		return rest_ensure_response( $response );

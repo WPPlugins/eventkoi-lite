@@ -629,6 +629,38 @@ function eventkoi_timezone() {
 }
 
 /**
+ * Normalize an EventKoi timezone string into a PHP-compatible timezone identifier.
+ *
+ * WordPress can expose offset-style values like `UTC+0` or `UTC+2`, but
+ * `DateTimeZone` only accepts named zones or offset identifiers such as
+ * `+00:00` and `+02:00`. This helper keeps named timezones unchanged and
+ * normalizes offset-style EventKoi values for runtime date calculations.
+ *
+ * @param string $timezone Raw EventKoi timezone string.
+ * @return string
+ */
+function eventkoi_php_timezone( $timezone ) {
+	$timezone = trim( (string) $timezone );
+
+	if ( '' === $timezone ) {
+		return 'UTC';
+	}
+
+	if ( preg_match( '/^UTC([+-])(\d{1,2})(?::?(\d{2}))?$/', $timezone, $matches ) ) {
+		$hours   = str_pad( $matches[2], 2, '0', STR_PAD_LEFT );
+		$minutes = isset( $matches[3] ) ? $matches[3] : '00';
+
+		if ( '00' === $hours && '00' === $minutes ) {
+			return 'UTC';
+		}
+
+		return sprintf( '%s%s:%s', $matches[1], $hours, $minutes );
+	}
+
+	return $timezone;
+}
+
+/**
  * Define a constant if it is not already defined.
  *
  * @since 1.0.0
@@ -993,4 +1025,33 @@ function eventkoi_gmdate( $format, $timestamp = null ) {
 	$format = eventkoi_apply_time_preference( $format );
 
 	return gmdate( $format, $timestamp );
+}
+
+/**
+ * Retrieves Stripe's webhook secret.
+ *
+ * @return string The Stripe webhook secret.
+ */
+function eventkoi_get_stripe_webhook_secret() {
+	$env_secret = defined( 'EVENTKOI_STRIPE_WEBHOOK_SECRET' ) ? EVENTKOI_STRIPE_WEBHOOK_SECRET : '';
+	if ( ! empty( $env_secret ) ) {
+		$webhook_secret = sanitize_text_field( (string) $env_secret );
+	} else {
+		$settings       = \EventKoi\Core\Settings::get();
+		$webhook        = $settings['stripe_webhook'] ?? null;
+		$webhook_secret = '';
+
+		if ( is_object( $webhook ) && ! empty( $webhook->secret ) ) {
+			$webhook_secret = sanitize_text_field( (string) $webhook->secret );
+		} elseif ( is_array( $webhook ) && ! empty( $webhook['secret'] ) ) {
+			$webhook_secret = sanitize_text_field( (string) $webhook['secret'] );
+		}
+	}
+
+	/**
+	 * Filters the Stripe webhook secret.
+	 *
+	 * @param string $webhook_secret The Stripe webhook secret.
+	 */
+	return apply_filters( 'eventkoi_get_stripe_webhook_secret', $webhook_secret );
 }

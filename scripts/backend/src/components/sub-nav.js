@@ -7,8 +7,13 @@ import { tabs } from "@/data/tabs";
 
 export function Subnav({ root }) {
   const location = useLocation();
+  const ticketsEnabled = !!window?.eventkoi_params?.tickets_feature_enabled;
 
-  if (!tabs[root]) {
+  if (!tabs[root] || tabs[root].length === 0) {
+    return null;
+  }
+
+  if (root === "tickets" && !ticketsEnabled) {
     return null;
   }
 
@@ -18,7 +23,7 @@ export function Subnav({ root }) {
   }
 
   return (
-    <div className="flex text-sm h-12 items-center border-b gap-6 px-8">
+    <div className="flex text-sm h-12 items-center border-b gap-6 px-4">
       <Logo invisible />
       <Navbar tabs={tabs[root]} isSub />
     </div>

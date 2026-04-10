@@ -7,14 +7,14 @@ import { icon } from "./icon.js";
 import save from "./save";
 
 registerBlockType("eventkoi/calendar", {
-  apiVersion: 2,
+  apiVersion: 3,
   title: __("EK Events Calendar", "eventkoi"),
   category: "eventkoi-blocks",
   icon: icon,
   example: {
     attributes: {},
   },
-  description: __("Add an EventKoi calendar.", "newsletter-glue"),
+  description: __("Add an EventKoi calendar.", "eventkoi"),
   keywords: ["eventkoi", "events"],
   attributes: attributes,
   supports: {

@@ -218,12 +218,56 @@ class Events {
 			}
 		}
 
+		$tickets_total     = array();
+		$tickets_sold      = array();
+		$tickets_unlimited = array();
+
+		if ( ! empty( $event_ids ) ) {
+			global $wpdb;
+			$tickets_table = $wpdb->prefix . 'eventkoi_tickets';
+			$placeholders  = implode( ',', array_fill( 0, count( $event_ids ), '%d' ) );
+
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+			if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $tickets_table ) ) === $tickets_table ) {
+				$tickets_sql = "SELECT event_id, quantity_available, quantity_sold
+					FROM {$tickets_table}
+					WHERE event_id IN ({$placeholders}) AND status = 'active'";
+				// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- Dynamic placeholder list is flattened before prepare().
+				$prepared    = call_user_func_array( array( $wpdb, 'prepare' ), array_merge( array( $tickets_sql ), $event_ids ) );
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+				$ticket_rows = $wpdb->get_results( $prepared );
+
+				if ( ! empty( $ticket_rows ) ) {
+					foreach ( $ticket_rows as $row ) {
+						$eid = absint( $row->event_id );
+
+						if ( ! isset( $tickets_sold[ $eid ] ) ) {
+							$tickets_sold[ $eid ] = 0;
+						}
+						$tickets_sold[ $eid ] += absint( $row->quantity_sold );
+
+						if ( is_null( $row->quantity_available ) ) {
+							$tickets_unlimited[ $eid ] = true;
+							continue;
+						}
+						if ( ! isset( $tickets_total[ $eid ] ) ) {
+							$tickets_total[ $eid ] = 0;
+						}
+						$tickets_total[ $eid ] += absint( $row->quantity_available );
+					}
+				}
+			}
+		}
+
 		$results = array();
 
 		foreach ( $query->posts as $post ) {
-			$event     = new Event( $post );
-			$meta      = $event::get_meta();
-			$meta['rsvp_used'] = isset( $rsvp_counts[ $post->ID ] ) ? $rsvp_counts[ $post->ID ] : 0;
+			$event                          = new Event( $post );
+			$meta                           = $event::get_meta();
+			$meta['rsvp_used']              = isset( $rsvp_counts[ $post->ID ] ) ? $rsvp_counts[ $post->ID ] : 0;
+			$meta['tickets_total']          = isset( $tickets_total[ $post->ID ] ) ? $tickets_total[ $post->ID ] : 0;
+			$meta['tickets_sold']           = isset( $tickets_sold[ $post->ID ] ) ? $tickets_sold[ $post->ID ] : 0;
+			$meta['tickets_unlimited']      = ! empty( $tickets_unlimited[ $post->ID ] );
 			$results[] = $meta;
 		}
 
