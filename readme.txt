@@ -1,36 +1,29 @@
-== Event Koi Lite - Events Calendar & Event Management Plugin for WordPress ==
+== Event Koi Lite - Events Calendar, Event Management, RSVP, and Tickets ==
 Contributors: eventkoi, lesleysim, ahmedfouaddev
 Donate link: https://donate.stripe.com/fZubJ1auN86Y1PU8cSdUY01
-Tags: event calendar, event management, event registration, rsvp, events
+Tags: event calendar, event management, event tickets, event registration, rsvp
 Requires at least: 6.7
 Tested up to: 6.9
 Requires PHP: 8.0
-Stable tag: 1.3.9.3
+Stable tag: 1.3.9.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
-A modern, lightweight WordPress events calendar plugin. Create an events calendar or event list, manage event registration and RSVPs, and track
-attendees.
+
+A modern, unbloated WordPress events calendar plugin. Sell tickets, create an events calendar or list, manage RSVPs and attendees.
 
 == Description ==
 
-**EventKoi Lite is a modern WordPress events calendar plugin** built for site owners who are tired of bloated, outdated event management plugins from a decade ago. Create and manage in-person and virtual events, display a beautiful events calendar or event list, and handle event registration and attendee management, all from a clean, intuitive admin.
+**EventKoi Lite is a modern WordPress events calendar plugin** built for site owners who want an unbloated and intuitive event management plugin. Create and manage in-person and virtual events, display a beautiful events calendar or event list, sell tickets, event bookings, manage RSVPs and attendees, all from a clean, intuitive admin.
 
-✓ **Events calendar & event list** — Display events in a calendar, list, or
-  grid view using blocks, shortcodes, Elementor, or Beaver Builder
-✓ **Event registration & RSVP** — Let attendees register for events, manage
-  capacity, and check in with QR codes
-✓ **Attendee management** — Export your attendee list and manage check-ins
-  from your WordPress admin
-✓ **In-person and virtual events** — Supports Google Maps for venues and
-  auto-detects visitor timezone for virtual and international events
-✓ **Google Calendar, iCal & Outlook sync** — Let attendees add events to
-  their own calendar with one click
-✓ **Accessible & responsive** — Keyboard navigation, ARIA labels, and a
-  fully mobile-friendly events calendar
-✓ **Event SEO** — Automatic JSON-LD structured data markup so your events
-  appear in Google search results and rich snippets
-✓ **Blocks, shortcodes & page builders** — Works with Gutenberg, Elementor,
-  and Beaver Builder out of the box
+✓ **Events calendar & event list** — Display events in a calendar, list, or grid view using blocks, shortcodes, Elementor, or Beaver Builder
+✓ **Event registration & RSVP** — Let attendees register for events, manage capacity, and check in with check-in codes
+✓ **Sell event tickets with WooCommerce** — Create multiple ticket types per event, set capacity and pricing, and sell tickets using any WooCommerce payment gateway including Stripe and PayPal
+✓ **Attendee management** — Export your attendee list and manage check-ins from your WordPress admin
+✓ **In-person and virtual events** — Supports Google Maps for venues and auto-detects visitor timezone for virtual and international events
+✓ **Google Calendar, iCal & Outlook sync** — Let attendees add events to their own calendar with one click
+✓ **Accessible & responsive** — Keyboard navigation, ARIA labels, and a fully mobile-friendly events calendar
+✓ **Event SEO** — Automatic JSON-LD structured data markup so your events appear in Google search results and rich snippets
+✓ **Blocks, shortcodes & page builders** — Works with Gutenberg, Elementor, and Beaver Builder out of the box
 ✓ Secure, well-built code that follows WordPress coding standards
 ✓ Active development, responsive support, and thorough documentation
 
@@ -40,17 +33,17 @@ attendees.
 ##Event management
 
 - Add multiple event days, each with its own start and end time
+- Create multiple venue events. Combine in-person and virtual event locations
 - Create in-person events with Google Maps venue embedding
 - Create virtual events with automatic visitor timezone detection
 - Use your WordPress site's date, time, and timezone settings
 - Customize event page templates in the block editor
-- Localization-ready for
+- Localization-ready
 
 
 ###Events Calendar & Event Listing
 
-- Embed an events calendar using a block, shortcode, Elementor
-  widget, or Beaver Builder module
+- Embed an events calendar using a block, shortcode, Elementor widget, or Beaver Builder module
 - Display an event listing as a list or grid view
 - Filter events by date range or calendar
 - Accessible calendar views with full keyboard navigation and ARIA labels
@@ -69,10 +62,27 @@ attendees.
 - Export your full attendee list
 
 
+## Sell Event Tickets & Event Booking with WooCommerce
+
+- Use any WooCommerce payment gateway (Stripe, PayPal, and more) to sell tickets directly from your WordPress site
+- Create multiple ticket types per event (e.g. General Admission, VIP, Early Bird)
+- Set individual pricing, capacity, and availability for each ticket type
+- Offer free tickets or paid tickets
+- Set ticket sale windows — open and close ticket sales on specific dates
+- Set a maximum number of tickets per order
+- Show or hide remaining ticket quantities to create urgency
+- Add terms and conditions per ticket type
+- Require buyers to have a WordPress account, or auto-create one at checkout
+- Automated ticket confirmation email with check-in code sent on purchase
+- Automated refund confirmation emails
+- Manage all ticket orders and attendees from your WordPress admin
+- Track tickets sold and total earnings with built-in reporting
+- Export your full attendee list
+
+
 ## Calendar Sync & Sharing
 
-- Let visitors add events to Google Calendar, iCalendar, Outlook 365,
-  or Outlook Live
+- Let visitors add events to Google Calendar, iCalendar, Outlook 365, or Outlook Live
 - Auto-detect visitor timezone for virtual and international events
 - Social sharing built in
 
@@ -84,16 +94,27 @@ EventKoi Lite automatically outputs JSON-LD structured data for every event, hel
 
 ## Page Builder Integrations
 
-- **Elementor:** Embed an events calendar or event data using native
-  Elementor widgets
-- **Beaver Builder:** Embed an events calendar or event data using native
-  Beaver Builder modules
+- **Elementor:** Embed an events calendar or event data using native Elementor widgets
+- **Beaver Builder:** Embed an events calendar or event data using native Beaver Builder modules
 
 
 ## Block editor and shortcode support
 - **Shortcode builder:** Build shortcodes with multiple queries to display a calendar or list of events
 - **Block Editor:** Add an events calendar, event query loop block or event data block directly in the WordPress editor
 
+
+## Import events from The Events Calendar
+
+- Switching from The Events Calendar? Import your events in minutes with our built-in migration tool
+- Event titles, descriptions, dates, times, and timezones
+- All-day and multi-day event settings
+- Venue and location data
+- Organizer information
+- Event categories
+- Recurrence rules (converted to EventKoi's recurring event format)
+- Google Maps embed settings
+- Featured images
+- Duplicate events detector. Re-running the importer won't create duplicates.
 
 ##Get advanced features with EventKoi Pro
 
@@ -103,6 +124,7 @@ EventKoi Lite automatically outputs JSON-LD structured data for every event, hel
 	- Automatically create a dedicated event series page
 - **Custom fields**
 	- Add custom fields and field groups to any event
+	- Import custom fields from The Events Calendar
 - **Multiple event calendars**
 	- Lite includes one calendar. Pro unlocks unlimited calendars so you can segment events by type, department,
   location, or audience
@@ -161,7 +183,7 @@ There, you will see 3 ways to embed the calendar into your site:
 
 == Frequently Asked Questions ==
 
-= Does it work with block themes and classic themes?
+= Does it work with block themes and classic themes? =
 Yes. EventKoi Lite works with both block and classic themes. You can use our blocks or shortcodes to build your events calendar.
 
 = Can I display a responsive events calendar on mobile? =
@@ -172,23 +194,29 @@ includes accessible keyboard navigation and ARIA labels.
 Recurring events are available in EventKoi Pro. Pro supports daily, weekly,
 monthly, and yearly recurring events with advanced rules.
 
+= I'm currently using The Events Calendar. Can I migrate my events to EventKoi? =
+Yes. EventKoi Lite includes a built-in migration tool that imports your events from The Events Calendar, including dates, venues, categories, recurrence rules, and featured images. Already-migrated events are skipped automatically so you can run it more than once safely.
+
 = Does EventKoi Lite support virtual events and timezones? =
 Yes. You can create virtual events, and the events calendar automatically
 detects your visitor's timezone so they always see events in their local time.
 
 = Does EventKoi Lite support event registration? =
-Yes. EventKoi Lite includes an RSVP and event registration system. Set
-capacity, collect attendee sign-ups, send confirmation emails with QR codes,
-and manage check-ins from your WordPress admin.
+Yes. EventKoi Lite includes an RSVP and event registration system. Set capacity, collect attendee sign-ups, send confirmation emails with check-in codes, and manage check-ins from your WordPress admin.
 
-= Does EventKoi Lite include ticketing and paid events? =
-Paid event ticketing is coming soon in 2026. In the meantime, EventKoi Lite handles
-free event registration and RSVP management.
+= Does EventKoi Lite support selling event tickets & event booking? =
+Yes. EventKoi Lite includes a full event ticketing system powered by WooCommerce. Create multiple ticket types per event with individual pricing and capacity, and accept payments through any WooCommerce payment gateway including Stripe and PayPal. Buyers receive an automated confirmation email with a check-in code for check-in.
 
-= My calendar or event page shows "Page not found."
+= Can I create free and paid ticket types for the same event? =
+Yes. Each ticket type has its own price — set it to $0 for free tickets or any amount for paid tickets. You can mix free and paid ticket types on a single event.
+
+= Does EventKoi Lite work with Stripe and PayPal for ticket sales? =
+Yes. EventKoi uses WooCommerce's standard checkout, which means any WooCommerce payment gateway works out of the box — including Stripe, PayPal, and many others.
+
+= My calendar or event page shows "Page not found." =
 Go to Settings > Permalinks and click Save Changes to refresh rewrite rules.
 
-= Can I customize the event template?
+= Can I customize the event template? =
 Yes. If you're using a block theme, you can go to Appearance > Editor > Templates and customise the Event template. If you're using a classic theme, you can edit the template files.
 
 = Does EventKoi Lite help my events appear in Google Search? =
@@ -202,6 +230,12 @@ It sends your configured Google Maps API key (if provided) along with requests m
 This service is provided by Google LLC: [Terms of Service](https://cloud.google.com/maps-platform/terms), [Privacy Policy](https://policies.google.com/privacy).
 
 == Changelog ==
+
+= 1.3.9.4 – UI & Calendar Improvements – 2026-04-12 =
+* Improvement: Centralized confirmation dialogs with consistent centered modal design across all destructive actions.
+* Improvement: Calendars page now shows only the default calendar with a clean, focused layout.
+* Improvement: Multiple calendars is now a Pro-only feature with clear upgrade prompts.
+* Fix: Bulk actions on the global ticket sales page now correctly show Archive/Unarchive instead of Duplicate/Move to trash.
 
 = 1.3.9.3 – WooCommerce Gateway & Reporting Fixes – 2026-04-11 =
 * Improvement: Tickets are now issued as soon as a WooCommerce order moves to "processing", so every gateway (including Cash on Delivery and Bank Transfer) works out of the box.
