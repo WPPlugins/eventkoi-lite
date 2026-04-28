@@ -186,6 +186,13 @@ function eventkoi_get_instance_id() {
 		$instance_ts = isset( $_GET['instance'] ) ? absint( wp_unslash( $_GET['instance'] ) ) : 0;
 	}
 
+	if ( 0 === $instance_ts ) {
+		$post = get_post();
+		if ( $post instanceof \WP_Post && ! empty( $post->eventkoi_instance_ts ) ) {
+			$instance_ts = absint( $post->eventkoi_instance_ts );
+		}
+	}
+
 	return $instance_ts;
 }
 
@@ -683,14 +690,14 @@ function eventkoi_timezone() {
 		$timezone = $timezone_string;
 	} else {
 		// Fallback to UTC offset if not a named timezone.
-		$offset = get_option( 'gmt_offset', 0 );
+		$offset = (float) get_option( 'gmt_offset', 0 );
 
-		if ( 0 === (float) $offset ) {
+		if ( 0.0 === $offset ) {
 			$timezone = 'UTC';
 		} else {
-			$sign    = ( 0 <= $offset ) ? '+' : '-';
+			$sign    = ( 0.0 <= $offset ) ? '+' : '-';
 			$hours   = (int) $offset;
-			$minutes = abs( ( $offset - $hours ) * 60 );
+			$minutes = (int) round( abs( ( $offset - $hours ) * 60 ) );
 
 			if ( 0 === $minutes ) {
 				$timezone = sprintf( 'UTC%s%d', $sign, abs( $hours ) );
@@ -999,6 +1006,40 @@ function eventkoi_generate_instance_starts( $rule, $limit = 500 ) {
 }
 
 /**
+ * Build an inclusive RRULE UNTIL value for a recurrence "ends on" date.
+ *
+ * The UI stores `ends_on` as a calendar date (e.g. "2026-05-17") or as midnight UTC
+ * (e.g. "2026-05-17T00:00:00Z"). Treating that as an instant excludes any same-day
+ * occurrence whose start is past midnight UTC in the event's timezone — even when
+ * the user picked the very date they expected to be included. Anchor the UNTIL to
+ * 23:59:59 on that calendar day in the event's timezone so RFC 5545 inclusivity
+ * matches user intent.
+ *
+ * @param string             $ends_on  Raw `ends_on` value from the rule.
+ * @param \DateTimeZone|null $event_tz Event timezone. Falls back to site timezone.
+ * @return \DateTimeImmutable|null End-of-day in event timezone, or null on bad input.
+ */
+function eventkoi_recurrence_until( $ends_on, $event_tz = null ) {
+	if ( empty( $ends_on ) ) {
+		return null;
+	}
+
+	if ( ! preg_match( '/^(\d{4}-\d{2}-\d{2})/', (string) $ends_on, $m ) ) {
+		return null;
+	}
+
+	if ( ! ( $event_tz instanceof \DateTimeZone ) ) {
+		$event_tz = wp_timezone();
+	}
+
+	try {
+		return new \DateTimeImmutable( $m[1] . ' 23:59:59', $event_tz );
+	} catch ( \Exception $e ) {
+		return null;
+	}
+}
+
+/**
  * Locate an EventKoi template.
  *
  * Looks in the theme first, then falls back to the plugin.
@@ -1100,6 +1141,67 @@ function eventkoi_gmdate( $format, $timestamp = null ) {
 	$format = eventkoi_apply_time_preference( $format );
 
 	return gmdate( $format, $timestamp );
+}
+
+/**
+ * Format a datetime range for display.
+ *
+ * Single entry point for all event date/time rendering to guarantee consistency
+ * between the event single page, calendar grid, event data block, and any other
+ * surface. The visitor-local conversion is handled by the frontend JS
+ * (local-timezone.js) via data attributes — this function always renders in
+ * the site timezone (via wp_date with default).
+ *
+ * @param int                      $start_ts  Start timestamp (UTC).
+ * @param int|null                 $end_ts    End timestamp (UTC), or null.
+ * @param bool                     $all_day   Whether the event is all-day.
+ * @param array                    $args      {
+ *     Optional.
+ *
+ *     @type string                $separator Separator between parts. Default ' — '.
+ *     @type DateTimeZone|string   $timezone  Optional timezone override.
+ * }
+ * @return string Formatted display string (plain text, no HTML wrapping).
+ */
+function eventkoi_format_datetime_range( $start_ts, $end_ts = null, $all_day = false, $args = array() ) {
+	if ( empty( $start_ts ) ) {
+		return '';
+	}
+
+	$separator   = isset( $args['separator'] ) ? (string) $args['separator'] : ' — ';
+	$timezone    = $args['timezone'] ?? null;
+	$date_format = get_option( 'date_format', 'F j, Y' );
+	$time_format = eventkoi_apply_time_preference( get_option( 'time_format', 'g:i a' ) );
+
+	$start_ts = (int) $start_ts;
+	$end_ts   = ! empty( $end_ts ) ? (int) $end_ts : null;
+
+	$same_day = false;
+	if ( $end_ts ) {
+		$same_day = wp_date( 'Y-m-d', $start_ts, $timezone ) === wp_date( 'Y-m-d', $end_ts, $timezone );
+	}
+
+	if ( $all_day ) {
+		if ( ! $end_ts || $same_day ) {
+			return wp_date( $date_format, $start_ts, $timezone );
+		}
+
+		return wp_date( $date_format, $start_ts, $timezone )
+			. $separator
+			. wp_date( $date_format, $end_ts, $timezone );
+	}
+
+	$start_str = wp_date( $date_format . ', ' . $time_format, $start_ts, $timezone );
+
+	if ( ! $end_ts ) {
+		return $start_str;
+	}
+
+	if ( $same_day ) {
+		return $start_str . $separator . wp_date( $time_format, $end_ts, $timezone );
+	}
+
+	return $start_str . $separator . wp_date( $date_format . ', ' . $time_format, $end_ts, $timezone );
 }
 
 /**

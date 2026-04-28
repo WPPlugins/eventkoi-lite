@@ -43,6 +43,7 @@ class Blocks {
 		add_filter( 'pre_render_block', array( __CLASS__, 'mark_eventkoi_query_loop' ), 5, 2 );
 		add_filter( 'query_loop_block_query_vars', array( __CLASS__, 'filter_event_query_loop' ), 10, 2 );
 		add_filter( 'register_block_type_args', array( __CLASS__, 'register_core_query_attributes' ), 10, 2 );
+		add_filter( 'render_block', array( __CLASS__, 'seed_visibility_wrapper' ), 7, 2 );
 		add_filter( 'render_block', array( __CLASS__, 'render_eventkoi_image' ), 9, 2 );
 		add_filter( 'render_block', array( __CLASS__, 'render_shortcodes_in_image_src' ), 8, 2 );
 		add_filter( 'render_block', array( __CLASS__, 'render_eventkoi_query_loop' ), 10, 2 );
@@ -62,9 +63,20 @@ class Blocks {
 	 * @return string
 	 */
 	public static function render_event_data_block( $block_content, $block ) {
-		$attributes = $block['attrs'] ?? array();
-		$field      = isset( $attributes['field'] ) ? sanitize_key( $attributes['field'] ) : 'title';
-		$event_id   = isset( $attributes['eventId'] ) ? absint( $attributes['eventId'] ) : 0;
+		$attributes   = $block['attrs'] ?? array();
+		$field        = isset( $attributes['field'] ) ? sanitize_key( $attributes['field'] ) : 'title';
+		$event_id     = isset( $attributes['eventId'] ) ? absint( $attributes['eventId'] ) : 0;
+		$seed_content = '';
+
+		if ( is_string( $block_content ) && false !== strpos( $block_content, 'eventkoi-visibility-seed' ) ) {
+			$seed_content  = $block_content;
+			$block_content = '';
+		}
+
+		// Respect upstream filters (e.g. Block Visibility) that fully hid the block.
+		if ( ! empty( $attributes['blockVisibility'] ) && '' === $seed_content && '' === trim( (string) $block_content ) ) {
+			return '';
+		}
 
 		// Prefer event from context (injected by EventKoi Query Loop).
 		$context_event = $block['context']['eventkoi_event'] ?? null;
@@ -125,7 +137,7 @@ class Blocks {
 				$rendered
 			);
 
-			return self::normalize_preset_styles( $rendered );
+			return self::apply_upstream_wrapper_classes( self::normalize_preset_styles( $rendered ), $seed_content );
 		}
 
 		$normalized_classes = array_unique(
@@ -155,7 +167,7 @@ class Blocks {
 			wp_kses_post( $value )
 		);
 
-		return self::normalize_preset_styles( $output );
+		return self::apply_upstream_wrapper_classes( self::normalize_preset_styles( $output ), $seed_content );
 	}
 
 	/**
@@ -402,7 +414,12 @@ JS;
 	 * @return string
 	 */
 	public static function render_calendar_block( $block_content, $block ) {
-		return wp_kses_post( self::render_calendar_type( 'calendar', $block['attrs'] ) );
+		$has_bv = ! empty( $block['attrs']['blockVisibility'] );
+		if ( $has_bv && '' === trim( (string) $block_content ) ) {
+			return '';
+		}
+		$rendered = wp_kses_post( self::render_calendar_type( 'calendar', $block['attrs'] ) );
+		return self::apply_upstream_wrapper_classes( $rendered, $block_content );
 	}
 
 	/**
@@ -413,7 +430,82 @@ JS;
 	 * @return string
 	 */
 	public static function render_list_block( $block_content, $block ) {
-		return wp_kses_post( self::render_calendar_type( 'list', $block['attrs'] ) );
+		$has_bv = ! empty( $block['attrs']['blockVisibility'] );
+		if ( $has_bv && '' === trim( (string) $block_content ) ) {
+			return '';
+		}
+		$rendered = wp_kses_post( self::render_calendar_type( 'list', $block['attrs'] ) );
+		return self::apply_upstream_wrapper_classes( $rendered, $block_content );
+	}
+
+	/**
+	 * Seed a minimal wrapper for fully-dynamic EventKoi blocks so that plugins
+	 * injecting classes via WP_HTML_Tag_Processor (e.g. Block Visibility) have
+	 * a tag to attach to before our own render filter runs.
+	 *
+	 * @param string $block_content Block content.
+	 * @param array  $block         Block data.
+	 * @return string
+	 */
+	public static function seed_visibility_wrapper( $block_content, $block ) {
+		$blocks = array( 'eventkoi/calendar', 'eventkoi/list', 'eventkoi/event-data' );
+		if ( ! in_array( $block['blockName'] ?? '', $blocks, true ) ) {
+			return $block_content;
+		}
+		if ( empty( $block['attrs']['blockVisibility'] ) ) {
+			return $block_content;
+		}
+		if ( '' !== trim( (string) $block_content ) ) {
+			return $block_content;
+		}
+		return '<div class="eventkoi-visibility-seed"></div>';
+	}
+
+	/**
+	 * Copy classes added by upstream render_block filters (e.g. Block Visibility)
+	 * onto the first tag of our rendered output.
+	 *
+	 * @param string $rendered    Freshly rendered block output.
+	 * @param string $seed_content Seeded wrapper content after upstream filters.
+	 * @return string
+	 */
+	private static function apply_upstream_wrapper_classes( $rendered, $seed_content ) {
+		if ( ! class_exists( 'WP_HTML_Tag_Processor' ) ) {
+			return $rendered;
+		}
+		if ( '' === trim( (string) $seed_content ) ) {
+			return $rendered;
+		}
+
+		$source = new \WP_HTML_Tag_Processor( $seed_content );
+		if ( ! $source->next_tag() ) {
+			return $rendered;
+		}
+		$class_attr = (string) $source->get_attribute( 'class' );
+		if ( '' === $class_attr ) {
+			return $rendered;
+		}
+
+		$classes = array_values(
+			array_filter(
+				preg_split( '/\s+/', trim( $class_attr ) ),
+				static function ( $c ) {
+					return '' !== $c && 'eventkoi-visibility-seed' !== $c;
+				}
+			)
+		);
+		if ( empty( $classes ) ) {
+			return $rendered;
+		}
+
+		$target = new \WP_HTML_Tag_Processor( $rendered );
+		if ( ! $target->next_tag() ) {
+			return $rendered;
+		}
+		foreach ( $classes as $cls ) {
+			$target->add_class( $cls );
+		}
+		return $target->get_updated_html();
 	}
 
 	/**
@@ -1305,8 +1397,11 @@ JS;
 			$template_cls[] = 'is-layout-grid';
 			if ( $layout_cols ) {
 				$template_cls[] = 'columns-' . $layout_cols;
-				$template_style = sprintf( 'display:grid;grid-template-columns:repeat(%d,minmax(0,1fr));gap:var(--wp--style--block-gap,1.5rem);', $layout_cols );
 			}
+			// Intentionally no inline grid-template-columns: the columns-N
+			// class carries that rule so media queries can collapse it on
+			// mobile. gap is kept as an inline var fallback.
+			$template_style = 'display:grid;gap:var(--wp--style--block-gap,1.5rem);';
 		} else {
 			$template_cls[] = 'is-layout-flow';
 		}
@@ -1543,11 +1638,28 @@ JS;
 			'image'    => $attributes['showImage'] ?? true,
 		);
 
-		if ( empty( $visibility[ $field ] ) ) {
+		if ( array_key_exists( $field, $visibility ) && empty( $visibility[ $field ] ) ) {
 			return '';
 		}
 
-		return $map[ $field ] ?? '';
+		if ( isset( $map[ $field ] ) ) {
+			return $map[ $field ];
+		}
+
+		// Extended canonical keys (event_*): delegate to the shared renderer
+		// so block-data matches what block bindings + builder widgets output.
+		if ( 0 === strpos( $field, 'event_' ) && function_exists( 'eventkoi_get_event_data_options' ) ) {
+			$allowed = eventkoi_get_event_data_options();
+			if ( isset( $allowed[ $field ] ) ) {
+				$event_id = isset( $event['id'] ) ? absint( $event['id'] ) : 0;
+				if ( $event_id > 0 ) {
+					$event_obj = new Event( $event_id );
+					return (string) $event_obj::render_meta( $field );
+				}
+			}
+		}
+
+		return '';
 	}
 
 	/**
