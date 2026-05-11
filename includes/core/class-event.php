@@ -1269,9 +1269,12 @@ class Event {
 		// Context / formatting settings.
 		$settings    = Settings::get();
 		$wp_timezone = wp_timezone();
-		$date_format = get_option( 'date_format', 'F j, Y' );
-		$time_format = get_option( 'time_format', 'g:i a' );
+		$date_format = \eventkoi_resolved_date_format();
+		$time_format = \eventkoi_resolved_time_format();
 		$time_pref   = isset( $settings['time_format'] ) ? $settings['time_format'] : '12';
+		// When the admin set a custom time_format_string, it has already been
+		// baked into $time_format above; the 12/24 toggle must NOT override it.
+		$has_custom_time = ! empty( $settings['time_format_string'] );
 
 		$parse = static function ( $iso ) use ( $wp_timezone ) {
 			if ( empty( $iso ) ) {
@@ -1285,12 +1288,14 @@ class Event {
 			}
 		};
 
-		$fmt_time = static function ( $dt ) use ( $time_pref, $time_format ) {
+		$fmt_time = static function ( $dt ) use ( $time_pref, $time_format, $has_custom_time ) {
 			if ( ! $dt instanceof \DateTimeInterface ) {
 				return '';
 			}
 
-			if ( '24' === $time_pref ) {
+			if ( $has_custom_time ) {
+				$fmt = $time_format;
+			} elseif ( '24' === $time_pref ) {
 				$fmt = 'H:i';
 			} elseif ( '12' === $time_pref ) {
 				$fmt = 'g:i a';
@@ -2447,7 +2452,7 @@ class Event {
 	public static function rendered_time() {
 		$instance_ts = eventkoi_get_instance_id();
 		$type        = self::get_date_type();
-		$time_format = eventkoi_apply_time_preference( get_option( 'time_format', 'g:i a' ) );
+		$time_format = eventkoi_resolved_time_format();
 
 		// Instance-aware render for a specific recurring occurrence.
 		if ( $instance_ts && 'recurring' === $type ) {
