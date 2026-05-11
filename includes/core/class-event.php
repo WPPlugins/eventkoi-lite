@@ -88,6 +88,8 @@ class Event {
 		'rsvp_max_guests',
 		'rsvp_allow_edit',
 		'rsvp_auto_account',
+		'rsvp_sale_start',
+		'rsvp_sale_end',
 	);
 
 	/**
@@ -481,8 +483,10 @@ class Event {
 		$rsvp_show_remaining = array_key_exists( 'rsvp_show_remaining', $meta ) ? (bool) $meta['rsvp_show_remaining'] : true;
 		$rsvp_allow_guests   = ! empty( $meta['rsvp_allow_guests'] );
 		$rsvp_max_guests     = isset( $meta['rsvp_max_guests'] ) ? absint( $meta['rsvp_max_guests'] ) : 0;
-		$rsvp_allow_edit     = ! empty( $meta['rsvp_allow_edit'] );
+		$rsvp_allow_edit     = array_key_exists( 'rsvp_allow_edit', $meta ) ? ! empty( $meta['rsvp_allow_edit'] ) : true;
 		$rsvp_auto_account   = ! empty( $meta['rsvp_auto_account'] );
+		$rsvp_sale_start     = isset( $meta['rsvp_sale_start'] ) ? self::normalize_utc_datetime_string( $meta['rsvp_sale_start'] ) : '';
+		$rsvp_sale_end       = isset( $meta['rsvp_sale_end'] ) ? self::normalize_utc_datetime_string( $meta['rsvp_sale_end'] ) : '';
 
 		update_post_meta( self::$event_id, 'timezone_display', (bool) $timezone_display );
 		update_post_meta( self::$event_id, 'tbc', (bool) $tbc );
@@ -512,6 +516,8 @@ class Event {
 		update_post_meta( self::$event_id, 'rsvp_max_guests', $rsvp_max_guests );
 		update_post_meta( self::$event_id, 'rsvp_allow_edit', (bool) $rsvp_allow_edit );
 		update_post_meta( self::$event_id, 'rsvp_auto_account', (bool) $rsvp_auto_account );
+		update_post_meta( self::$event_id, 'rsvp_sale_start', (string) $rsvp_sale_start );
+		update_post_meta( self::$event_id, 'rsvp_sale_end', (string) $rsvp_sale_end );
 		update_post_meta( self::$event_id, 'attendance_mode', $attendance_mode );
 
 		$tickets_enabled             = ! empty( $meta['tickets_enabled'] );
@@ -545,10 +551,12 @@ class Event {
 
 		if ( $start_date ) {
 			$start_utc_ts = strtotime( $start_date );
+			$old_start_ts = (int) get_post_meta( self::$event_id, 'start_timestamp', true );
 
 			update_post_meta( self::$event_id, 'start_date', $start_date );
 			update_post_meta( self::$event_id, 'start_timestamp', $start_utc_ts );
 
+			self::migrate_rsvp_instance_ts( $old_start_ts, (int) $start_utc_ts );
 		} else {
 			delete_post_meta( self::$event_id, 'start_date' );
 			delete_post_meta( self::$event_id, 'start_timestamp' );
@@ -1615,7 +1623,7 @@ class Event {
 	 */
 	public static function get_rsvp_show_remaining() {
 		$show_remaining = get_post_meta( self::$event_id, 'rsvp_show_remaining', true );
-		if ( '' === $show_remaining ) {
+		if ( '' === $show_remaining || false === $show_remaining || null === $show_remaining ) {
 			$show_remaining = true;
 		}
 
@@ -1651,6 +1659,11 @@ class Event {
 	 */
 	public static function get_rsvp_allow_edit() {
 		$allow_edit = get_post_meta( self::$event_id, 'rsvp_allow_edit', true );
+		// Default ON for events with no value stored. get_post_meta returns false
+		// when the post id is 0 (new-event template), so handle both ''/false/null.
+		if ( '' === $allow_edit || false === $allow_edit || null === $allow_edit ) {
+			$allow_edit = true;
+		}
 
 		return apply_filters( 'eventkoi_get_event_rsvp_allow_edit', (bool) $allow_edit, self::$event_id, self::$event );
 	}
@@ -1664,6 +1677,57 @@ class Event {
 		$auto_account = get_post_meta( self::$event_id, 'rsvp_auto_account', true );
 
 		return apply_filters( 'eventkoi_get_event_rsvp_auto_account', (bool) $auto_account, self::$event_id, self::$event );
+	}
+
+	/**
+	 * RSVP window start (UTC `Y-m-d H:i:s`) or '' for no boundary.
+	 *
+	 * Lite has no per-instance overrides; the parameter is accepted for
+	 * signature parity with Pro so frontend code paths can stay identical.
+	 *
+	 * @param int $instance_ts Unused in Lite.
+	 * @return string
+	 */
+	public static function get_rsvp_sale_start( $instance_ts = 0 ) {
+		$start = (string) get_post_meta( self::$event_id, 'rsvp_sale_start', true );
+
+		return apply_filters( 'eventkoi_get_event_rsvp_sale_start', $start, self::$event_id, self::$event, $instance_ts );
+	}
+
+	/**
+	 * RSVP window end (UTC `Y-m-d H:i:s`) or '' for no boundary.
+	 *
+	 * @param int $instance_ts Unused in Lite.
+	 * @return string
+	 */
+	public static function get_rsvp_sale_end( $instance_ts = 0 ) {
+		$end = (string) get_post_meta( self::$event_id, 'rsvp_sale_end', true );
+
+		return apply_filters( 'eventkoi_get_event_rsvp_sale_end', $end, self::$event_id, self::$event, $instance_ts );
+	}
+
+	/**
+	 * Normalize an inbound datetime to UTC `Y-m-d H:i:s`. Returns '' for empty
+	 * or unparseable input.
+	 *
+	 * @param mixed $value
+	 * @return string
+	 */
+	private static function normalize_utc_datetime_string( $value ) {
+		if ( null === $value ) {
+			return '';
+		}
+		$trimmed = trim( (string) $value );
+		if ( '' === $trimmed ) {
+			return '';
+		}
+		try {
+			$dt = new \DateTime( $trimmed, new \DateTimeZone( 'UTC' ) );
+			$dt->setTimezone( new \DateTimeZone( 'UTC' ) );
+			return $dt->format( 'Y-m-d H:i:s' );
+		} catch ( \Exception $e ) {
+			return '';
+		}
 	}
 
 	/**
@@ -3606,6 +3670,40 @@ class Event {
 		return array(
 			'start' => null,
 			'end'   => null,
+		);
+	}
+
+	/**
+	 * When a non-recurring event's start_timestamp changes, re-key existing
+	 * RSVP rows from the old instance_ts to the new one so the attendee list
+	 * does not appear empty after a date edit (PROD-449).
+	 *
+	 * @param int $old_ts Previous start_timestamp.
+	 * @param int $new_ts New start_timestamp.
+	 */
+	private static function migrate_rsvp_instance_ts( $old_ts, $new_ts ) {
+		$old_ts = (int) $old_ts;
+		$new_ts = (int) $new_ts;
+
+		if ( ! self::$event_id || $old_ts <= 0 || $new_ts <= 0 || $old_ts === $new_ts ) {
+			return;
+		}
+
+		if ( 'recurring' === self::get_date_type() ) {
+			return;
+		}
+
+		global $wpdb;
+		$table = $wpdb->prefix . 'eventkoi_rsvps';
+		$wpdb->update( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+			$table,
+			array( 'instance_ts' => $new_ts ),
+			array(
+				'event_id'    => (int) self::$event_id,
+				'instance_ts' => $old_ts,
+			),
+			array( '%d' ),
+			array( '%d', '%d' )
 		);
 	}
 }

@@ -161,8 +161,15 @@ class Blocks {
 			$wrapper_attributes                  = get_block_wrapper_attributes( $extra_attributes );
 			\WP_Block_Supports::$block_to_render = $prev_block_to_render;
 
+		$tag          = isset( $attributes['tagName'] ) ? strtolower( (string) $attributes['tagName'] ) : 'div';
+		$allowed_tags = array( 'div', 'p', 'span', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6' );
+		if ( ! in_array( $tag, $allowed_tags, true ) ) {
+			$tag = 'div';
+		}
+
 		$output = sprintf(
-			'<div %1$s>%2$s</div>',
+			'<%1$s %2$s>%3$s</%1$s>',
+			$tag,
 			$wrapper_attributes,
 			wp_kses_post( $value )
 		);
@@ -186,6 +193,9 @@ class Blocks {
 					'tagName'               => array(
 						'type'    => 'string',
 						'default' => 'div',
+					),
+					'textAlign'             => array(
+						'type' => 'string',
 					),
 					'className'             => array(
 						'type' => 'string',
@@ -1023,6 +1033,10 @@ JS;
 		}
 
 		$wrapper_class     = ! empty( $attrs['className'] ) ? $attrs['className'] : 'eventkoi-query-loop';
+		$loop_text_align   = isset( $attrs['textAlign'] ) ? sanitize_html_class( (string) $attrs['textAlign'] ) : '';
+		if ( in_array( $loop_text_align, array( 'left', 'center', 'right' ), true ) ) {
+			$wrapper_class .= ' has-text-align-' . $loop_text_align;
+		}
 		$rendered          = '';
 		$has_post_template = false;
 
@@ -1726,6 +1740,12 @@ JS;
 	 * @return string HTML output.
 	 */
 	private static function render_calendar_type( $type, $attrs ) {
+		// "Select all calendars" expands at render time so future calendars get
+		// picked up automatically across every page where the block is embedded.
+		if ( ! empty( $attrs['selectAllCalendars'] ) ) {
+			$attrs['calendars'] = self::get_all_calendar_term_ids();
+		}
+
 		$cal_id   = eventkoi_resolve_calendar_id( $attrs['calendars'] ?? 0 );
 		$calendar = new \EventKoi\Core\Calendar( $cal_id );
 
@@ -1758,6 +1778,29 @@ JS;
 		$args['align']  = $attrs['align'] ?? '';
 
 		return eventkoi_get_calendar_content( $cal_id, $type, $args );
+	}
+
+	/**
+	 * Resolve every published `event_cal` term ID. Used by the calendar/list
+	 * block "Select all calendars" toggle so newly-created calendars appear on
+	 * existing pages without re-saving the block.
+	 *
+	 * @return int[]
+	 */
+	private static function get_all_calendar_term_ids() {
+		$ids = get_terms(
+			array(
+				'taxonomy'   => 'event_cal',
+				'hide_empty' => false,
+				'fields'     => 'ids',
+				'orderby'    => 'term_id',
+				'order'      => 'ASC',
+			)
+		);
+		if ( is_wp_error( $ids ) || empty( $ids ) ) {
+			return array();
+		}
+		return array_map( 'intval', $ids );
 	}
 
 	/**
