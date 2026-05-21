@@ -83,6 +83,37 @@ function getJsWeekdayFromLuxon(dt) {
   return dt.weekday % 7;
 }
 
+const getEndAfterStartChange = (previousStart, previousEnd, newStart) => {
+  const fallback = newStart.plus({ hours: 1 });
+
+  if (
+    !previousStart?.isValid ||
+    !previousEnd?.isValid ||
+    previousEnd <= previousStart
+  ) {
+    return fallback;
+  }
+
+  const duration = previousEnd.diff(previousStart);
+  const durationMinutes = duration.as("minutes");
+  const isGeneratedNineToFiveRange =
+    previousStart.hasSame(previousEnd, "day") &&
+    previousStart.hour === 9 &&
+    previousStart.minute === 0 &&
+    previousEnd.hour === 17 &&
+    previousEnd.minute === 0;
+
+  if (
+    !Number.isFinite(durationMinutes) ||
+    durationMinutes <= 0 ||
+    isGeneratedNineToFiveRange
+  ) {
+    return fallback;
+  }
+
+  return newStart.plus(duration);
+};
+
 function getRecurringSummary(rule, wpTz) {
   const freqPlural = {
     day: "days",
@@ -225,6 +256,8 @@ export const EventDateRecurring = memo(function EventDateRecurring({
     defaultEnd.setFullYear(defaultEnd.getFullYear() + 1);
 
     const rule = {
+      // Stable React-key identifier (stripped server-side before persist).
+      _uid: `rule_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
       start_date: DateTime.fromJSDate(now, { zone: wpTz })
         .setZone("utc")
         .toISO({ suppressMilliseconds: true }),
@@ -236,7 +269,8 @@ export const EventDateRecurring = memo(function EventDateRecurring({
       ends: "after",
       ends_after: 30,
       ends_on: DateTime.fromJSDate(defaultEnd, { zone: wpTz })
-        .setZone("utc")
+        .startOf("day")
+        .toUTC()
         .toISO({ suppressMilliseconds: true }),
       weekdays: [],
       months: [now.getMonth()],
@@ -413,13 +447,18 @@ export const EventDateRecurring = memo(function EventDateRecurring({
   return (
     <div className="flex flex-col gap-6">
       {rules.map((rule, index) => {
+      const ruleKey = rule._uid
+        || (rule.start_date ? `srv_${rule.start_date}_${rule.frequency || ""}_${rule.every || 1}` : `idx_${index}`);
       const start = normalizeJsDate(
         getDateInTimezone(ensureUtcZ(rule.start_date), wpTz)
       );
       const end = normalizeJsDate(
         getDateInTimezone(ensureUtcZ(rule.end_date), wpTz)
       );
-      const endsOn = normalizeJsDate(rule.ends_on);
+      const endsOnWall = recurrenceUntilWall(rule.ends_on, wpTz);
+      const endsOn = endsOnWall?.isValid
+        ? endsOnWall.startOf("day").toJSDate()
+        : null;
       const safeWeekdays = (() => {
         const raw = Array.isArray(rule.weekdays)
           ? rule.weekdays
@@ -444,7 +483,7 @@ export const EventDateRecurring = memo(function EventDateRecurring({
         const safeMonths = Array.isArray(rule.months) ? rule.months : [];
 
         return (
-          <div key={index} className="border rounded-md p-4 space-y-6">
+          <div key={ruleKey} className="border rounded-md p-4 space-y-6">
             <div className="flex flex-wrap items-center gap-2 md:gap-4">
               <FloatingDatePicker
                 value={start}
@@ -466,18 +505,19 @@ export const EventDateRecurring = memo(function EventDateRecurring({
                     millisecond: 0,
                   });
 
-                  // Always preserve duration
-                  let endUTC = null;
-                  if (!rule.all_day && start && end) {
-                    const prevWallEnd = DateTime.fromJSDate(end, {
-                      zone: wpTz,
-                    });
-                    const duration = prevWallEnd.diff(prevWallStart); // ✅ actual duration
-                    const newWallEnd = dtWallStart.plus(duration);
-                    endUTC = newWallEnd
-                      .toUTC()
-                      .toISO({ suppressMilliseconds: true });
-                  }
+                  const prevWallEnd = end
+                    ? DateTime.fromJSDate(end, { zone: wpTz })
+                    : null;
+                  const newWallEnd = !rule.all_day
+                    ? getEndAfterStartChange(
+                        prevWallStart,
+                        prevWallEnd,
+                        dtWallStart
+                      )
+                    : null;
+                  const endUTC = newWallEnd
+                    ? newWallEnd.toUTC().toISO({ suppressMilliseconds: true })
+                    : null;
 
                   const startUTC = dtWallStart
                     .toUTC()
@@ -499,12 +539,18 @@ export const EventDateRecurring = memo(function EventDateRecurring({
                   <TimeInput
                     date={start}
                     wpTz={wpTz}
+                    commitOnValidChange
                     setDate={(utcDate) => {
                       if (!utcDate) return;
 
                       const newWallStart = DateTime.fromJSDate(utcDate, {
                         zone: "utc",
                       }).setZone(wpTz);
+                      const prevWallStart = start
+                        ? DateTime.fromJSDate(start, { zone: "utc" }).setZone(
+                            wpTz
+                          )
+                        : null;
                       const prevWallEnd = end
                         ? DateTime.fromJSDate(end, { zone: "utc" }).setZone(
                             wpTz
@@ -517,18 +563,14 @@ export const EventDateRecurring = memo(function EventDateRecurring({
                           .toISO({ suppressMilliseconds: true }),
                       };
 
-                      // Preserve duration if we have an end
-                      if (prevWallEnd) {
-                        const duration = prevWallEnd.diff(
-                          DateTime.fromJSDate(start, { zone: "utc" }).setZone(
-                            wpTz
-                          )
-                        );
-                        const newWallEnd = newWallStart.plus(duration);
-                        updates.end_date = newWallEnd
-                          .toUTC()
-                          .toISO({ suppressMilliseconds: true });
-                      }
+                      const newWallEnd = getEndAfterStartChange(
+                        prevWallStart,
+                        prevWallEnd,
+                        newWallStart
+                      );
+                      updates.end_date = newWallEnd
+                        .toUTC()
+                        .toISO({ suppressMilliseconds: true });
 
                       updateMultiple(index, updates);
                     }}
@@ -865,11 +907,13 @@ export const EventDateRecurring = memo(function EventDateRecurring({
                     if (!dt) return;
 
                     const utc = dt
-                      .startOf("day") // remove time in LOCAL wall-clock
-                      .toUTC() // convert to UTC, but date stays the SAME
+                      .startOf("day")
+                      .toUTC()
                       .toISO({ suppressMilliseconds: true });
 
-                    updateRule(index, "ends_on", utc);
+                    if (utc) {
+                      updateRule(index, "ends_on", utc);
+                    }
                   }}
                 />
               )}

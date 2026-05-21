@@ -213,7 +213,7 @@ class Template {
 	public static function get_default_event_template() {
 		ob_start();
 
-		include_once EVENTKOI_PLUGIN_DIR . 'templates/single-event.php';
+		include EVENTKOI_PLUGIN_DIR . 'templates/single-event.php';
 
 		$content = ob_get_clean();
 
@@ -287,7 +287,7 @@ class Template {
 	public static function get_event_series_template() {
 		ob_start();
 
-		include_once EVENTKOI_PLUGIN_DIR . 'templates/single-event-series.php';
+		include EVENTKOI_PLUGIN_DIR . 'templates/single-event-series.php';
 
 		$content = ob_get_clean();
 
@@ -755,6 +755,16 @@ class Template {
 	 */
 	public static function maybe_inject_series_backlink( $block_content, $block ) {
 		if ( ! is_singular( 'eventkoi_event' ) ) {
+			return $block_content;
+		}
+
+		// Honor the Settings → Overview toggle (default true).
+		$settings = Settings::get();
+		$enabled  = ! isset( $settings['show_series_backlink'] )
+			|| '1' === (string) $settings['show_series_backlink']
+			|| 1 === $settings['show_series_backlink']
+			|| true === $settings['show_series_backlink'];
+		if ( ! $enabled ) {
 			return $block_content;
 		}
 
