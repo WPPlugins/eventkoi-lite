@@ -70,9 +70,9 @@ const buildMediaVideoHtml = (attachment = {}) => {
   }
 
   const title = attachment.alt || attachment.title || __("Video", "eventkoi-lite");
-  return `<video controls preload="metadata" src="${escapeAttribute(
+  return `<figure class="eventkoi-video-embed"><video controls preload="metadata" src="${escapeAttribute(
     url
-  )}" title="${escapeAttribute(title)}"></video>`;
+  )}" title="${escapeAttribute(title)}"></video></figure>`;
 };
 
 export function RichTextEditor({
@@ -174,14 +174,32 @@ export function RichTextEditor({
         video {
           height: auto;
         }
+        video {
+          display: block;
+          width: 100%;
+          max-width: 560px;
+          height: auto;
+          margin: 1em auto;
+        }
         .eventkoi-video-embed {
-          margin: 1em 0;
+          display: block;
+          max-width: 560px;
+          margin: 1em auto;
         }
         .eventkoi-video-embed iframe {
           aspect-ratio: 16 / 9;
+          display: block;
           width: 100%;
+          max-width: 100%;
           height: auto;
           min-height: 220px;
+        }
+        .eventkoi-video-embed video {
+          display: block;
+          width: 100%;
+          max-width: 100%;
+          height: auto;
+          margin: 0;
         }
       `,
       setup: (ed) => {
@@ -270,6 +288,7 @@ export function RichTextEditor({
               setYoutubeModalOpen(true);
             },
           });
+
         }
 
         ed.addButton("htmlToggle", {
