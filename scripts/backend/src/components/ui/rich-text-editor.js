@@ -15,6 +15,17 @@ const escapeAttribute = (value = "") =>
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;");
 
+const makeToolbarSvgIcon = (svg) =>
+  `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+
+const toolbarVideoIcon = makeToolbarSvgIcon(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#555"><path d="M17 10.5V7c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z"/></svg>'
+);
+
+const toolbarYouTubeIcon = makeToolbarSvgIcon(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#555" d="M21.582 7.207a2.51 2.51 0 0 0-1.768-1.768C18.254 5 12 5 12 5s-6.254 0-7.814.439a2.51 2.51 0 0 0-1.768 1.768C2 8.767 2 12 2 12s0 3.233.418 4.793a2.51 2.51 0 0 0 1.768 1.768C5.746 19 12 19 12 19s6.254 0 7.814-.439a2.51 2.51 0 0 0 1.768-1.768C22 15.233 22 12 22 12s0-3.233-.418-4.793z"/><path fill="#fff" d="M10 15V9l5.196 3L10 15z"/></svg>'
+);
+
 const getYouTubeVideoId = (rawUrl = "") => {
   const input = String(rawUrl || "").trim();
   if (!input) {
@@ -139,7 +150,7 @@ export function RichTextEditor({
       oldEditor.remove();
     }
 
-    const mediaToolbar = allowVideoEmbeds ? " | insertVideo insertYoutube" : "";
+    const mediaToolbar = allowVideoEmbeds ? " insertVideo insertYoutube" : "";
 
     window.tinymce.init({
       target: editorRef.current,
@@ -243,7 +254,13 @@ export function RichTextEditor({
               __("Heading %s", "eventkoi-lite"),
               label
             ),
-            onclick: () => ed.execCommand("FormatBlock", false, block),
+            onclick: () => {
+              if (ed.formatter.match(block)) {
+                ed.execCommand("FormatBlock", false, "p");
+              } else {
+                ed.execCommand("FormatBlock", false, block);
+              }
+            },
             onPostRender() {
               const btn = this;
               ed.on("NodeChange", () => {
@@ -279,7 +296,7 @@ export function RichTextEditor({
 
         if (allowVideoEmbeds) {
           ed.addButton("insertVideo", {
-            text: __("Video", "eventkoi-lite"),
+            image: toolbarVideoIcon,
             tooltip: __("Insert video from media library", "eventkoi-lite"),
             onclick: () => {
               const frame = window.wp?.media({
@@ -305,7 +322,7 @@ export function RichTextEditor({
           });
 
           ed.addButton("insertYoutube", {
-            text: __("YouTube", "eventkoi-lite"),
+            image: toolbarYouTubeIcon,
             tooltip: __("Embed YouTube video", "eventkoi-lite"),
             onclick: () => {
               videoEditTargetRef.current = null;
@@ -367,8 +384,8 @@ export function RichTextEditor({
         }
 
         ed.addButton("htmlToggle", {
-          text: __("Switch to Code Editor", "eventkoi-lite"),
-          tooltip: __("Toggle HTML view", "eventkoi-lite"),
+          text: __("Switch to HTML", "eventkoi-lite"),
+          tooltip: __("Switch to HTML view", "eventkoi-lite"),
           onclick: () => {
             const content = ed.getContent({ format: "html" });
             setHtmlContent(content);
@@ -585,7 +602,7 @@ export function RichTextEditor({
             onClick={() => setShowHTML(false)}
             className="mx-[8px] px-[6px] py-[4px] mce-btn mce-btn-has-text text-sm border-none bg-transparent cursor-pointer hover:bg-[#e5e7eb] text-[#374151]"
           >
-            <span className="mce-txt">{__("Switch to Visual Editor", "eventkoi-lite")}</span>
+            <span className="mce-txt">{__("Switch to visual", "eventkoi-lite")}</span>
           </button>
         </div>
         <textarea

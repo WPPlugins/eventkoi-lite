@@ -5,7 +5,7 @@ Tags: event calendar, event management, event tickets, event registration, rsvp
 Requires at least: 6.7
 Tested up to: 7.0
 Requires PHP: 8.0
-Stable tag: 1.3.12.2
+Stable tag: 1.3.13.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -230,6 +230,17 @@ It sends your configured Google Maps API key (if provided) along with requests m
 This service is provided by Google LLC: [Terms of Service](https://cloud.google.com/maps-platform/terms), [Privacy Policy](https://policies.google.com/privacy).
 
 == Changelog ==
+
+= 1.3.13.0 – Calendar search, translations & multi-day display polish – 2026-05-31 =
+* New: Frontend Submissions preview tab in Settings (full event submission is available in EventKoi Pro).
+* Improvement: Calendar search now scopes results by month, with clearer previous/next month controls.
+* Improvement: Week view — multi-day events now show their time range and a "Full day" label on spanning days.
+* Improvement: Event editor toolbar — single-row layout, H1–H4 toggle-off, clearer "Switch to HTML" labels, and video/YouTube button icons.
+* Improvement: More calendar and event labels are now translatable.
+* Improvement: More stable event ordering in the calendar shortcode.
+* Fix: Event Query Loop block filters.
+* Fix: Dates not rendering on continuous (multi-day) standard events.
+
 
 = 1.3.12.2 – Fix fatal on single event pages – 2026-05-26 =
 * Fix: Single event pages crashed with a PHP fatal ("Call to protected method Event::get_instance_field from scope Schema") whenever the JSON-LD generator ran. Method visibility corrected to public, matching the Pro codebase. Affected 1.3.12.0 and 1.3.12.1.

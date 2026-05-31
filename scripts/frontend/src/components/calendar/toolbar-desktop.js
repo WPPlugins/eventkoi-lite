@@ -28,6 +28,9 @@ export function ToolbarDesktop(props) {
     setPage,
     timezone,
     timeFormat,
+    searchScope,
+    onSearchScopePrev,
+    onSearchScopeNext,
     inputRef,
   } = props;
   const desktopRef = useRef(null);
@@ -144,6 +147,9 @@ export function ToolbarDesktop(props) {
             setPage={setPage}
             timezone={timezone}
             timeFormat={timeFormat}
+            searchScope={searchScope}
+            onSearchScopePrev={onSearchScopePrev}
+            onSearchScopeNext={onSearchScopeNext}
           />
         </div>
       </div>
@@ -195,6 +201,9 @@ export function ToolbarDesktop(props) {
             setPage={setPage}
             timezone={timezone}
             timeFormat={timeFormat}
+            searchScope={searchScope}
+            onSearchScopePrev={onSearchScopePrev}
+            onSearchScopeNext={onSearchScopeNext}
           />
         </div>
       </div>

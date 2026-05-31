@@ -31,6 +31,9 @@ export function ToolbarMobile(props) {
     setPage,
     timezone,
     timeFormat,
+    searchScope,
+    onSearchScopePrev,
+    onSearchScopeNext,
   } = props;
 
   const [searchOpen, setSearchOpen] = useState(false);
@@ -92,6 +95,9 @@ export function ToolbarMobile(props) {
             setPage={setPage}
             timezone={timezone}
             timeFormat={timeFormat}
+            searchScope={searchScope}
+            onSearchScopePrev={onSearchScopePrev}
+            onSearchScopeNext={onSearchScopeNext}
             setSearchOpen={setSearchOpen}
           />
         </div>
