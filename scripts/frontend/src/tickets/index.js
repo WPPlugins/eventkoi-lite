@@ -447,6 +447,10 @@ function TicketsWidget({ eventId, instanceTs, mountEl }) {
   const checkoutSuccessFromUrl = readCheckoutSuccessFromUrl();
   const checkoutSuccessValue = checkoutSuccessSessionId || checkoutSuccessFromUrl;
   const [quantities, setQuantities] = useState({});
+  const checkoutCustomFields = Array.isArray(eventkoi_params?.checkout_fields)
+    ? eventkoi_params.checkout_fields
+    : [];
+  const [checkoutFieldValues, setCheckoutFieldValues] = useState({});
   const [billing, setBilling] = useState(() => ({
     first_name: String(eventkoi_params?.rsvp_user?.first_name || "").trim(),
     last_name: String(eventkoi_params?.rsvp_user?.last_name || "").trim(),
@@ -500,6 +504,9 @@ function TicketsWidget({ eventId, instanceTs, mountEl }) {
     [data],
   );
   const showRemainingTickets = data?.tickets_show_remaining !== false;
+  const eventTermsConditions = String(
+    data?.tickets_terms_conditions || ""
+  ).trim();
   const showUnavailableTickets = true;
   const visibleTickets = useMemo(
     () =>
@@ -875,8 +882,16 @@ function TicketsWidget({ eventId, instanceTs, mountEl }) {
     (checkoutAttempted || emailTouched) &&
     emailValue !== "" &&
     !hasValidBillingEmail;
+  const hasRequiredCheckoutFields = checkoutCustomFields.every(
+    (field) =>
+      !field.required ||
+      String(checkoutFieldValues[field.key] || "").trim() !== ""
+  );
   const hasRequiredBillingFields =
-    firstNameValue !== "" && lastNameValue !== "" && hasValidBillingEmail;
+    firstNameValue !== "" &&
+    lastNameValue !== "" &&
+    hasValidBillingEmail &&
+    hasRequiredCheckoutFields;
 
   const startHostedCheckout = async () => {
     if (!canContinueCheckout || isCheckoutLoading) return;
@@ -984,6 +999,7 @@ function TicketsWidget({ eventId, instanceTs, mountEl }) {
           first_name: String(billing.first_name || "").trim(),
           last_name: String(billing.last_name || "").trim(),
           email,
+          fields: checkoutFieldValues,
           items: selectedTicketItems.map((item) => ({
             ticket_id: item.ticket_id,
             name: String(item.name || ""),
@@ -1190,6 +1206,14 @@ function TicketsWidget({ eventId, instanceTs, mountEl }) {
                                     {ticket.description}
                                   </div>
                                 ) : null}
+                                {String(ticket.terms_conditions || "").trim() ? (
+                                  <div
+                                    className="eventkoi-ticket-terms mt-1 text-xs leading-relaxed text-muted-foreground"
+                                    dangerouslySetInnerHTML={{
+                                      __html: ticket.terms_conditions,
+                                    }}
+                                  />
+                                ) : null}
                                 {saleNotStarted && ticketSaleStart && ticketSaleEnd ? (
                                   <div className="mt-2 text-xs font-semibold text-muted-foreground">
                                     {sprintf(
@@ -1307,6 +1331,13 @@ function TicketsWidget({ eventId, instanceTs, mountEl }) {
                     );
                   })}
                 </div>
+
+                {eventTermsConditions ? (
+                  <div
+                    className="eventkoi-ticket-terms px-5 pb-4 text-xs leading-relaxed text-muted-foreground sm:px-6"
+                    dangerouslySetInnerHTML={{ __html: eventTermsConditions }}
+                  />
+                ) : null}
 
                 <div className="border-t border-border bg-muted/30 px-5 py-5 sm:px-6 sm:py-6">
                   <div className="grid grid-cols-[1fr_auto] items-center gap-4">
@@ -1546,6 +1577,105 @@ function TicketsWidget({ eventId, instanceTs, mountEl }) {
                         )}
                       </p>
                     </div>
+
+                    {checkoutCustomFields.map((field) => {
+                      const fieldId = `eventkoi-checkout-field-${field.key}`;
+                      const value = checkoutFieldValues[field.key] ?? "";
+                      const setValue = (next) =>
+                        setCheckoutFieldValues((prev) => ({
+                          ...prev,
+                          [field.key]: next,
+                        }));
+                      const isFieldInvalid =
+                        checkoutAttempted &&
+                        field.required &&
+                        String(value).trim() === "";
+                      const inputClass = `h-10 w-full rounded-md border bg-background px-3 text-sm text-foreground outline-none focus-visible:ring-2 ${
+                        isFieldInvalid
+                          ? "border-destructive focus-visible:ring-destructive"
+                          : "border-input focus-visible:ring-ring"
+                      }`;
+
+                      if (field.type === "checkbox") {
+                        return (
+                          <label
+                            key={field.key}
+                            htmlFor={fieldId}
+                            className="flex items-center gap-2 text-sm font-normal text-foreground cursor-pointer"
+                          >
+                            <input
+                              id={fieldId}
+                              type="checkbox"
+                              checked={!!value}
+                              required={field.required}
+                              onChange={(event) =>
+                                setValue(event.target.checked ? "1" : "")
+                              }
+                              className="size-4 rounded border-input"
+                            />
+                            {field.label}
+                          </label>
+                        );
+                      }
+
+                      return (
+                        <div key={field.key} className="space-y-1.5">
+                          <label
+                            htmlFor={fieldId}
+                            className="font-medium text-[13px] text-foreground"
+                          >
+                            {field.label}
+                          </label>
+                          {field.type === "textarea" ? (
+                            <textarea
+                              id={fieldId}
+                              value={value}
+                              required={field.required}
+                              placeholder={field.placeholder || undefined}
+                              onChange={(event) => setValue(event.target.value)}
+                              className={`${inputClass} h-auto min-h-[80px] py-2`}
+                            />
+                          ) : field.type === "select" ? (
+                            <select
+                              id={fieldId}
+                              value={value}
+                              required={field.required}
+                              onChange={(event) => setValue(event.target.value)}
+                              className={inputClass}
+                            >
+                              <option value="">
+                                {field.placeholder ||
+                                  __("Select...", "eventkoi-lite")}
+                              </option>
+                              {(field.options || []).map((option) => (
+                                <option key={option} value={option}>
+                                  {option}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <input
+                              id={fieldId}
+                              type={field.type === "text" ? "text" : field.type}
+                              value={value}
+                              required={field.required}
+                              placeholder={field.placeholder || undefined}
+                              onChange={(event) => setValue(event.target.value)}
+                              className={inputClass}
+                            />
+                          )}
+                          {isFieldInvalid ? (
+                            <p className="text-xs text-destructive">
+                              {sprintf(
+                                /* translators: %s: field label */
+                                __("%s is required.", "eventkoi-lite"),
+                                field.label
+                              )}
+                            </p>
+                          ) : null}
+                        </div>
+                      );
+                    })}
 
                     {checkoutError ? (
                       <div

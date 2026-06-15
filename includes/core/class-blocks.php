@@ -98,7 +98,15 @@ class Blocks {
 			return '';
 		}
 
-		$value = self::get_event_field_value( $field, $event, array(), ! empty( $context_event ) );
+		$value = self::get_event_field_value(
+			$field,
+			$event,
+			array(
+				'dateFormat' => $attributes['dateFormat'] ?? '',
+				'timeFormat' => $attributes['timeFormat'] ?? '',
+			),
+			! empty( $context_event )
+		);
 
 		if ( '' === trim( (string) $value ) ) {
 			return '';
@@ -1616,13 +1624,21 @@ JS;
 			return '';
 		}
 
+		// Selected-day events use `event_day` only to highlight one date on the
+		// same event page, so the title should link to the parent event rather
+		// than a specific day.
+		$title_url = $event['url'] ?? '';
+		if ( '' !== $title_url && 'selected' === ( $event['standard_type'] ?? '' ) ) {
+			$title_url = remove_query_arg( 'event_day', $title_url );
+		}
+
 		$map = array(
 			'title'    => ! empty( $event['title'] )
 				? sprintf(
-					$link_title && ! empty( $event['url'] ?? '' )
+					$link_title && ! empty( $title_url )
 					? '<span class="ek-event-title--inner"><a href="%1$s" rel="bookmark">%2$s</a></span>'
 					: '<span class="ek-event-title--inner">%2$s</span>',
-					esc_url( $event['url'] ?? '' ),
+					esc_url( $title_url ),
 					esc_html( $event['title'] )
 				)
 				: '',
@@ -1799,6 +1815,24 @@ JS;
 							$event_day_context_container[ $event_id ] = $event_day_override;
 						}
 
+						// Per-block PHP date/time format overrides (Event Data block).
+						$ek_date_fmt = isset( $attributes['dateFormat'] ) ? trim( (string) $attributes['dateFormat'] ) : '';
+						$ek_time_fmt = isset( $attributes['timeFormat'] ) ? trim( (string) $attributes['timeFormat'] ) : '';
+						$ek_date_cb  = null;
+						$ek_time_cb  = null;
+						if ( '' !== $ek_date_fmt ) {
+							$ek_date_cb = static function () use ( $ek_date_fmt ) {
+								return $ek_date_fmt;
+							};
+							add_filter( 'eventkoi_resolved_date_format', $ek_date_cb );
+						}
+						if ( '' !== $ek_time_fmt ) {
+							$ek_time_cb = static function () use ( $ek_time_fmt ) {
+								return $ek_time_fmt;
+							};
+							add_filter( 'eventkoi_resolved_time_format', $ek_time_cb );
+						}
+
 						try {
 							$event_obj = new Event( $event_id );
 							$value     = (string) $event_obj::render_meta( $field );
@@ -1809,6 +1843,13 @@ JS;
 								} else {
 									unset( $event_day_context_container[ $event_id ] );
 								}
+							}
+
+							if ( $ek_date_cb ) {
+								remove_filter( 'eventkoi_resolved_date_format', $ek_date_cb );
+							}
+							if ( $ek_time_cb ) {
+								remove_filter( 'eventkoi_resolved_time_format', $ek_time_cb );
 							}
 						}
 
