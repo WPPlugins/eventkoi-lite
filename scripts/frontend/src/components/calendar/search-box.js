@@ -17,6 +17,7 @@ import { cn } from "@/lib/utils";
 import { __, sprintf } from "@wordpress/i18n";
 import { Loader2, Search } from "lucide-react";
 import { DateTime } from "luxon";
+import { useEffect, useRef } from "react";
 
 function isTruthy(value) {
   return value === true || value === 1 || value === "1" || value === "true";
@@ -220,9 +221,45 @@ export function SearchBox({
 }) {
   const isLoading = events === undefined || events === null;
   const isEmpty = !isLoading && events.length === 0;
+  const containerRef = useRef(null);
+
+  // Close the results popover on Escape or any click outside it. These are
+  // document-level so they fire even when focus has moved onto a result item
+  // (where the input's own onKeyDown/onBlur no longer run).
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+
+    const close = () => {
+      setOpen(false);
+      setSearchOpen?.(false);
+    };
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") {
+        close();
+      }
+    };
+    const onPointerDown = (event) => {
+      if (containerRef.current && !containerRef.current.contains(event.target)) {
+        close();
+      }
+    };
+
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("touchstart", onPointerDown);
+
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("touchstart", onPointerDown);
+    };
+  }, [open, setOpen, setSearchOpen]);
 
   return (
     <div
+      ref={containerRef}
       className="relative w-full min-w-0 lg:w-[350px] lg:max-w-full"
       aria-busy={isLoading}
       aria-live="polite"
@@ -266,7 +303,12 @@ export function SearchBox({
         onChange={(e) => setSearch(e.target.value)}
         className="pl-9 h-10 w-full min-w-0 shadow-none border border-solid box-border rounded disabled:bg-background"
         autoComplete="off"
-        disabled={isLoading || isEmpty}
+        // Only disable before any search begins (calendar still loading, or a
+        // genuinely empty calendar). Never disable while a search term is
+        // present: in global-search mode the results arrive a tick later, so an
+        // empty result set is normal mid-type. Disabling then blurs the focused
+        // input and drops every keystroke after the first.
+        disabled={isLoading || (isEmpty && !search)}
       />
 
       {/* Icon */}
@@ -304,7 +346,7 @@ export function SearchBox({
           <CommandList
             id="event-search-listbox"
             role="listbox"
-            className="p-2 max-h-[400px] overflow-y-auto"
+            className="p-2 max-h-[400px] overflow-y-auto overscroll-contain"
           >
             {searchScope ? (
               <div className="px-2 pb-2 text-xs text-muted-foreground">
