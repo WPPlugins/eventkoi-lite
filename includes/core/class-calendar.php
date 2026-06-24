@@ -797,6 +797,7 @@ class Calendar {
 					$record = array(
 						'id'            => $event::get_id() . '-span',
 						'event_id'      => $event::get_id(),
+						'is_package'    => $event::is_package(),
 						'title'         => $event::get_title(),
 						'date_type'     => $event::get_date_type(),
 						'standard_type' => $event::get_standard_type(),
@@ -835,9 +836,16 @@ class Calendar {
 						$results[]           = $record;
 					}
 				} elseif ( 'selected' === $event::get_standard_type() && false === $expand_instances && ! empty( $days ) ) {
-					// Use the first day's start and the last day's end.
-					$first = reset( $days );
-					$last  = end( $days );
+					// Packages collapse to an order-independent start..end span; other
+					// selected events use the first day's start and the last day's end.
+					if ( $event::is_package() ) {
+						$package_span = $event::collapse_package_days( $days );
+						$first        = $package_span;
+						$last         = $package_span;
+					} else {
+						$first = reset( $days );
+						$last  = end( $days );
+					}
 
 					$start    = '';
 					$end      = '';
@@ -862,6 +870,7 @@ class Calendar {
 					$record = array(
 						'id'            => $event::get_id() . '-span',
 						'event_id'      => $event::get_id(),
+						'is_package'    => $event::is_package(),
 						'title'         => $event::get_title(),
 						'date_type'     => $event::get_date_type(),
 						'standard_type' => $event::get_standard_type(),
@@ -922,7 +931,8 @@ class Calendar {
 						$record = array(
 							'id'            => $event::get_id() . '-day' . $i,
 							'event_id'      => $event::get_id(),
-							'event_day'     => (int) $i,
+							'is_package'    => $event::is_package(),
+							'event_day'     => $event::is_package() ? null : (int) $i,
 							'title'         => $event::get_title(),
 							'date_type'     => $event::get_date_type(),
 							'standard_type' => $event::get_standard_type(),
@@ -931,7 +941,9 @@ class Calendar {
 							'end_real'      => $end_real,
 							'end_all_day'   => ! empty( $instance['all_day'] ),
 							'allDay'        => ! empty( $instance['all_day'] ),
-							'url'           => self::append_event_day_arg( self::append_frontend_timezone_arg( $event::get_url() ), $i ),
+							'url'           => $event::is_package()
+								? self::append_frontend_timezone_arg( $event::get_url() )
+								: self::append_event_day_arg( self::append_frontend_timezone_arg( $event::get_url() ), $i ),
 							'description'   => $event::get_summary(),
 							'address1'      => $primary['address1'] ?? '',
 							'address2'      => $primary['address2'] ?? '',
@@ -989,13 +1001,26 @@ class Calendar {
 		$results = array_values( $results );
 
 		if ( 'upcoming' === $orderby && ! $include_completed ) {
-			$now     = time();
-			$results = array_filter(
+			$now          = time();
+			$include_live = (bool) apply_filters( 'eventkoi_upcoming_includes_live', true );
+			$results      = array_filter(
 				$results,
-				static function ( $item ) use ( $now ) {
+				static function ( $item ) use ( $now, $include_live ) {
 					$start_ts = ! empty( $item['start'] ) ? strtotime( (string) $item['start'] ) : 0;
 
-					return $start_ts >= $now;
+					if ( $start_ts >= $now ) {
+						return true;
+					}
+
+					// Keep an in-progress occurrence visible until it ends, so an
+					// attendee can still find a happening-now event.
+					if ( $include_live ) {
+						$end_ts = ! empty( $item['end'] ) ? strtotime( (string) $item['end'] ) : 0;
+
+						return $end_ts > 0 && $end_ts >= $now;
+					}
+
+					return false;
 				}
 			);
 			$results = array_values( $results );

@@ -81,6 +81,7 @@ class Event {
 		'recurrence_overrides',
 		'rulesummary',
 		'standard_type',
+		'event_single_package',
 		'attendance_mode',
 		'rsvp_enabled',
 		'rsvp_capacity',
@@ -92,6 +93,8 @@ class Event {
 		'rsvp_auto_account',
 		'rsvp_sale_start',
 		'rsvp_sale_end',
+		'tickets_terms_conditions_required',
+		'tickets_event_capacity',
 	);
 
 	/**
@@ -547,6 +550,10 @@ class Event {
 		update_post_meta( self::$event_id, 'event_days', (array) $event_days );
 		update_post_meta( self::$event_id, 'locations', (array) $locations );
 		update_post_meta( self::$event_id, 'standard_type', (string) $standard_type );
+		// Absent key keeps the historical per-day behaviour (grandfathering); the
+		// editor sends true for new events via the new-event template default.
+		$event_single_package = array_key_exists( 'event_single_package', $meta ) ? self::normalize_boolean_meta( $meta['event_single_package'] ) : false;
+		update_post_meta( self::$event_id, 'event_single_package', $event_single_package ? 1 : 0 );
 		update_post_meta( self::$event_id, 'recurrence_rules', $recurrence_rules );
 		update_post_meta( self::$event_id, 'rsvp_enabled', $rsvp_enabled ? 1 : 0 );
 		update_post_meta( self::$event_id, 'rsvp_capacity', $rsvp_capacity );
@@ -566,6 +573,9 @@ class Event {
 		$tickets_show_remaining      = array_key_exists( 'tickets_show_remaining', $meta ) ? self::normalize_boolean_meta( $meta['tickets_show_remaining'] ) : true;
 		$tickets_show_unavailable    = array_key_exists( 'tickets_show_unavailable', $meta ) ? self::normalize_boolean_meta( $meta['tickets_show_unavailable'] ) : false;
 		$tickets_terms_conditions    = isset( $meta['tickets_terms_conditions'] ) ? wp_kses_post( $meta['tickets_terms_conditions'] ) : '';
+		$tickets_terms_required      = array_key_exists( 'tickets_terms_conditions_required', $meta ) ? self::normalize_boolean_meta( $meta['tickets_terms_conditions_required'] ) : false;
+		// Total ticket quantity per event (venue capacity). 0 / empty = unlimited.
+		$tickets_event_capacity      = array_key_exists( 'tickets_event_capacity', $meta ) ? max( 0, absint( $meta['tickets_event_capacity'] ) ) : 0;
 		$tickets_display_mode        = isset( $meta['tickets_display_mode'] ) ? sanitize_key( $meta['tickets_display_mode'] ) : 'cards';
 
 		update_post_meta( self::$event_id, 'tickets_enabled', $tickets_enabled ? 1 : 0 );
@@ -574,6 +584,8 @@ class Event {
 		update_post_meta( self::$event_id, 'tickets_show_remaining', $tickets_show_remaining ? 1 : 0 );
 		update_post_meta( self::$event_id, 'tickets_show_unavailable', $tickets_show_unavailable ? 1 : 0 );
 		update_post_meta( self::$event_id, 'tickets_terms_conditions', $tickets_terms_conditions );
+		update_post_meta( self::$event_id, 'tickets_terms_conditions_required', $tickets_terms_required ? 1 : 0 );
+		update_post_meta( self::$event_id, 'tickets_event_capacity', $tickets_event_capacity );
 		update_post_meta( self::$event_id, 'tickets_display_mode', $tickets_display_mode );
 
 		// Set FSE page template if provided.
@@ -689,18 +701,24 @@ class Event {
 	/**
 	 * Get the selected standard event-day index from the frontend request.
 	 *
+	 * @param bool $ignore_loop_context When true, skip the query-loop per-card
+	 *                                  selected-day context and only honor a real
+	 *                                  ?event_day request. Used by the datetime
+	 *                                  summary so a loop card lists every day.
 	 * @return int|null
 	 */
-	protected static function get_selected_event_day_index_from_request() {
+	protected static function get_selected_event_day_index_from_request( $ignore_loop_context = false ) {
 		if ( is_admin() ) {
 			return null;
 		}
 
-		$context = $GLOBALS['eventkoi_selected_event_day_context'][ self::$event_id ] ?? null;
-		if ( null !== $context && is_scalar( $context ) ) {
-			$context = (string) $context;
-			if ( ctype_digit( $context ) ) {
-				return (int) $context;
+		if ( ! $ignore_loop_context ) {
+			$context = $GLOBALS['eventkoi_selected_event_day_context'][ self::$event_id ] ?? null;
+			if ( null !== $context && is_scalar( $context ) ) {
+				$context = (string) $context;
+				if ( ctype_digit( $context ) ) {
+					return (int) $context;
+				}
 			}
 		}
 
@@ -725,14 +743,24 @@ class Event {
 	/**
 	 * Get the selected standard event-day row for frontend occurrence URLs.
 	 *
+	 * @param bool $ignore_loop_context When true, skip the query-loop per-card
+	 *                                  selected-day context (real ?event_day still
+	 *                                  applies).
 	 * @return array|null
 	 */
-	protected static function get_selected_event_day_from_request() {
+	protected static function get_selected_event_day_from_request( $ignore_loop_context = false ) {
+		// A single-package event is rendered and sold as one unit; never resolve a
+		// per-day occurrence from the request, so no single day is shown, held, or
+		// purchased even if a stale ?event_day arg is present in the URL.
+		if ( self::is_package() ) {
+			return null;
+		}
+
 		if ( 'standard' !== self::get_date_type() || 'selected' !== self::get_standard_type() ) {
 			return null;
 		}
 
-		$index = self::get_selected_event_day_index_from_request();
+		$index = self::get_selected_event_day_index_from_request( $ignore_loop_context );
 		if ( null === $index ) {
 			return null;
 		}
@@ -748,10 +776,13 @@ class Event {
 	/**
 	 * Get event days scoped to a selected frontend occurrence when requested.
 	 *
+	 * @param bool $ignore_loop_context When true, skip the query-loop per-card
+	 *                                  selected-day context so every day is kept
+	 *                                  (real ?event_day still scopes the result).
 	 * @return array
 	 */
-	protected static function get_event_days_for_rendering() {
-		$selected_day = self::get_selected_event_day_from_request();
+	protected static function get_event_days_for_rendering( $ignore_loop_context = false ) {
+		$selected_day = self::get_selected_event_day_from_request( $ignore_loop_context );
 
 		if ( is_array( $selected_day ) ) {
 			return array( $selected_day );
@@ -2074,6 +2105,128 @@ class Event {
 	}
 
 	/**
+	 * Whether a multi-day selected-dates event should be treated as one package.
+	 *
+	 * New events default ON; existing events without the meta default OFF so the
+	 * historical per-day behaviour is preserved on update (grandfathering).
+	 *
+	 * @return bool
+	 */
+	public static function get_event_single_package() {
+		// New, unsaved events (the editor template runs with event id 0): default ON.
+		if ( empty( self::$event_id ) ) {
+			return apply_filters( 'eventkoi_get_event_single_package', true, self::$event_id, self::$event );
+		}
+
+		// Existing events that predate this setting keep their current per-day
+		// behaviour until the toggle is explicitly saved.
+		if ( ! metadata_exists( 'post', self::$event_id, 'event_single_package' ) ) {
+			return apply_filters( 'eventkoi_get_event_single_package', false, self::$event_id, self::$event );
+		}
+
+		$enabled = get_post_meta( self::$event_id, 'event_single_package', true );
+
+		return apply_filters( 'eventkoi_get_event_single_package', self::normalize_boolean_meta( $enabled ), self::$event_id, self::$event );
+	}
+
+	/**
+	 * Whether the current event behaves as a single multi-day package.
+	 *
+	 * True only for a standard, selected-dates event that has more than one date
+	 * row AND has the single-package toggle enabled. When true, the event links to
+	 * its bare permalink (no per-day ?event_day arg) and is sold as one unit.
+	 *
+	 * @return bool
+	 */
+	public static function is_package() {
+		if ( 'standard' !== self::get_date_type() || 'selected' !== self::get_standard_type() ) {
+			return false;
+		}
+
+		$days = self::get_event_days();
+		if ( ! is_array( $days ) || count( $days ) <= 1 ) {
+			return false;
+		}
+
+		return (bool) self::get_event_single_package();
+	}
+
+	/**
+	 * Collapse a package's day rows into one continuous span row.
+	 *
+	 * Order-independent: the span starts at the earliest day start and ends at the
+	 * latest day end (so unsorted event_days, or a day with a blank end, still
+	 * yield a correct start..end window).
+	 *
+	 * @param array $days Event day rows.
+	 * @return array Single row with start_date/end_date/all_day.
+	 */
+	public static function collapse_package_days( $days ) {
+		$min_start    = '';
+		$min_start_ts = 0;
+		$max_end      = '';
+		$max_end_ts   = 0;
+		$all_day      = false;
+
+		if ( is_array( $days ) ) {
+			foreach ( $days as $row ) {
+				if ( ! is_array( $row ) || empty( $row['start_date'] ) ) {
+					continue;
+				}
+
+				$start_ts = strtotime( (string) $row['start_date'] );
+				if ( $start_ts && ( '' === $min_start || $start_ts < $min_start_ts ) ) {
+					$min_start_ts = $start_ts;
+					$min_start    = $row['start_date'];
+					$all_day      = ! empty( $row['all_day'] );
+				}
+
+				$end    = ! empty( $row['end_date'] ) ? $row['end_date'] : $row['start_date'];
+				$end_ts = strtotime( (string) $end );
+				if ( $end_ts && $end_ts > $max_end_ts ) {
+					$max_end_ts = $end_ts;
+					$max_end    = $end;
+				}
+			}
+		}
+
+		return array(
+			'start_date' => $min_start,
+			'end_date'   => '' !== $max_end ? $max_end : $min_start,
+			'all_day'    => $all_day,
+		);
+	}
+
+	/**
+	 * Context-safe check for whether a given event id is a single-day package.
+	 *
+	 * Saves and restores the static event context so callers that pass an
+	 * arbitrary id (e.g. checkout) do not disturb the event currently loaded.
+	 *
+	 * @param int $event_id Event ID.
+	 * @return bool
+	 */
+	public static function is_package_event( $event_id ) {
+		$event_id = absint( $event_id );
+		if ( ! $event_id ) {
+			return false;
+		}
+
+		$prev_event    = self::$event;
+		$prev_event_id = self::$event_id;
+
+		self::$event    = get_post( $event_id );
+		self::$event_id = $event_id;
+
+		$result = self::is_package();
+
+		self::$event    = $prev_event;
+		self::$event_id = $prev_event_id;
+
+		return $result;
+	}
+
+	/**
 	 * Get event location.
 	 */
 	public static function get_location() {
@@ -2201,6 +2354,31 @@ class Event {
 		$terms = get_post_meta( self::$event_id, 'tickets_terms_conditions', true );
 
 		return apply_filters( 'eventkoi_get_event_tickets_terms_conditions', $terms, self::$event_id, self::$event );
+	}
+
+	/**
+	 * Whether buyers must tick a checkbox agreeing to the ticket terms.
+	 *
+	 * @return bool
+	 */
+	public static function get_tickets_terms_conditions_required() {
+		$required = self::normalize_boolean_meta( get_post_meta( self::$event_id, 'tickets_terms_conditions_required', true ) );
+
+		return (bool) apply_filters( 'eventkoi_get_event_tickets_terms_conditions_required', $required, self::$event_id, self::$event );
+	}
+
+	/**
+	 * Total ticket quantity allowed for the whole event (venue capacity).
+	 *
+	 * Applies across every ticket type combined, on top of each ticket's own
+	 * "Quantity available". 0 means unlimited (no event-wide cap).
+	 *
+	 * @return int
+	 */
+	public static function get_tickets_event_capacity() {
+		$capacity = absint( get_post_meta( self::$event_id, 'tickets_event_capacity', true ) );
+
+		return (int) apply_filters( 'eventkoi_get_event_tickets_event_capacity', $capacity, self::$event_id, self::$event );
 	}
 
 	/**
@@ -2604,6 +2782,131 @@ class Event {
 		}
 
 		return implode( ', ', array_unique( array_filter( $parts ) ) );
+	}
+
+	/**
+	 * Read a single text field from the primary physical location.
+	 *
+	 * Falls back to the schema.org address sub-object so imported events (which
+	 * may store the value under streetAddress/addressLocality/etc.) resolve too.
+	 *
+	 * @param string $key        Location array key (e.g. "city").
+	 * @param string $schema_key Optional schema.org address key (e.g. "addressLocality").
+	 * @return string
+	 */
+	protected static function location_field_text( $key, $schema_key = '' ) {
+		$location = self::get_primary_location();
+
+		if ( ! is_array( $location ) || empty( $location ) ) {
+			return '';
+		}
+
+		$address = isset( $location['address'] ) && is_array( $location['address'] ) ? $location['address'] : array();
+
+		return self::first_location_text(
+			self::location_text_value( $location, $key ),
+			'' !== $schema_key ? self::location_text_value( $address, $schema_key ) : ''
+		);
+	}
+
+	/**
+	 * Render the primary location's venue name.
+	 *
+	 * @return string
+	 */
+	public static function rendered_location_name() {
+		return esc_html( self::location_field_text( 'name' ) );
+	}
+
+	/**
+	 * Render the primary location's street address (line 1).
+	 *
+	 * @return string
+	 */
+	public static function rendered_location_address() {
+		return esc_html( self::location_field_text( 'address1', 'streetAddress' ) );
+	}
+
+	/**
+	 * Render the primary location's apartment / unit (address line 2).
+	 *
+	 * @return string
+	 */
+	public static function rendered_location_unit() {
+		return esc_html( self::location_field_text( 'address2' ) );
+	}
+
+	/**
+	 * Render the primary location's city.
+	 *
+	 * @return string
+	 */
+	public static function rendered_location_city() {
+		return esc_html( self::location_field_text( 'city', 'addressLocality' ) );
+	}
+
+	/**
+	 * Render the primary location's state / region.
+	 *
+	 * @return string
+	 */
+	public static function rendered_location_state() {
+		return esc_html( self::location_field_text( 'state', 'addressRegion' ) );
+	}
+
+	/**
+	 * Render the primary location's country.
+	 *
+	 * @return string
+	 */
+	public static function rendered_location_country() {
+		return esc_html( self::location_field_text( 'country', 'addressCountry' ) );
+	}
+
+	/**
+	 * Render the primary location's post code / zip.
+	 *
+	 * @return string
+	 */
+	public static function rendered_location_zip() {
+		return esc_html( self::location_field_text( 'zip', 'postalCode' ) );
+	}
+
+	/**
+	 * Whether a locations array holds at least one physical location with details.
+	 *
+	 * Pure helper (no event context) that powers the `_eventkoi_has_location`
+	 * flag, which page builders read in conditional logic to show/hide a row
+	 * depending on whether an event has a venue.
+	 *
+	 * @param mixed $locations Locations array (or its serialized form).
+	 * @return bool
+	 */
+	public static function locations_have_physical( $locations ) {
+		if ( ! is_array( $locations ) ) {
+			$locations = maybe_unserialize( $locations );
+		}
+
+		if ( ! is_array( $locations ) ) {
+			return false;
+		}
+
+		foreach ( $locations as $location ) {
+			if ( ! is_array( $location ) ) {
+				continue;
+			}
+
+			$type = self::get_location_type( $location, 'inperson' );
+			if ( ! in_array( $type, array( 'physical', 'inperson' ), true ) ) {
+				continue;
+			}
+
+			if ( '' !== trim( self::format_physical_location_line( $location, true ) ) ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	/**
@@ -3598,8 +3901,12 @@ class Event {
 			}
 		}
 
-		// Fallback: full set of standard dates or recurring rules.
-		$data = ( 'recurring' === $type ) ? self::get_recurrence_rules() : self::get_event_days_for_rendering();
+		// Fallback: full set of standard dates or recurring rules. The "with
+		// summary" field always lists the full schedule, so ignore the query-loop
+		// per-card selected-day context that anchors single-date fields to the
+		// upcoming day. A real ?event_day request on a single event page still
+		// scopes the result.
+		$data = ( 'recurring' === $type ) ? self::get_recurrence_rules() : self::get_event_days_for_rendering( true );
 
 		// Standard + continuous events read directly from start_date/end_date meta
 		// and don't require event_days to be populated. Only short-circuit when
