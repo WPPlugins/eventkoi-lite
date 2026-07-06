@@ -300,6 +300,7 @@ class WooCommerce_Checkout {
 			'master_checkin_code' => $master_checkin_code,
 			'ticket_items'        => $all_ticket_items,
 			'checkout_fields'     => is_array( $args['checkout_fields'] ?? null ) ? $args['checkout_fields'] : array(),
+			'terms_consent'       => is_array( $args['terms_consent'] ?? null ) ? $args['terms_consent'] : null,
 		);
 
 		set_transient( 'eventkoi_cart_' . $token, $checkout_data, HOUR_IN_SECONDS );
@@ -562,6 +563,33 @@ class WooCommerce_Checkout {
 			}
 		}
 
+		$consent     = is_array( $checkout_data['terms_consent'] ?? null ) ? $checkout_data['terms_consent'] : null;
+		$has_consent = $consent && ! empty( $consent['accepted_at'] )
+			&& ( ! empty( $consent['terms_text'] ) || ! empty( $consent['agreements'] ) );
+		if ( $has_consent ) {
+			$order->update_meta_data( '_eventkoi_terms_consent', $consent );
+
+			$consent_parts = array();
+			if ( ! empty( $consent['terms_text'] ) ) {
+				$consent_parts[] = wp_strip_all_tags( (string) $consent['terms_text'] );
+			}
+			foreach ( (array) ( $consent['agreements'] ?? array() ) as $agreement_text ) {
+				$agreement_text = trim( wp_strip_all_tags( (string) $agreement_text ) );
+				if ( '' !== $agreement_text ) {
+					$consent_parts[] = $agreement_text;
+				}
+			}
+
+			$order->add_order_note(
+				sprintf(
+					/* translators: 1: acceptance date/time, 2: the terms text the customer accepted. */
+					__( 'Terms and conditions accepted at %1$s. Terms: %2$s', 'eventkoi-lite' ),
+					wp_date( 'Y-m-d H:i:s T', (int) $consent['accepted_at'] ),
+					implode( ' | ', $consent_parts )
+				)
+			);
+		}
+
 		$order->save();
 
 		// Clear session data.
@@ -695,6 +723,7 @@ class WooCommerce_Checkout {
 				'id'                  => $ek_order_id,
 				'master_checkin_code' => $master_checkin_code,
 				'event_instance_ts'   => $instance_ts,
+				'terms_consent'       => is_array( $order->get_meta( '_eventkoi_terms_consent' ) ) ? $order->get_meta( '_eventkoi_terms_consent' ) : null,
 			)
 		);
 		Ticket_Emails::send_for_order_public( $email_order );

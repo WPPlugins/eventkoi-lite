@@ -83,6 +83,34 @@ export function SettingsImport() {
     }
   };
 
+  // Reassign this import's non-default-calendar events to the default calendar
+  // so they show on Lite's default-calendar front end.
+  const moveTecToDefault = async () => {
+    const ids = tecState.result?.non_default_ids || [];
+    if (!ids.length) return;
+    const response = await apiRequest({
+      path: `${eventkoi_params.api}/tec-import/move-to-default`,
+      method: "POST",
+      data: { event_ids: ids },
+      headers: { "EVENTKOI-API-KEY": eventkoi_params.api_key },
+    });
+    setTecState((s) => ({
+      ...s,
+      result: { ...s.result, non_default_count: 0, non_default_ids: [] },
+    }));
+    showToast({
+      message: sprintf(
+        _n(
+          "%d event moved to the default calendar.",
+          "%d events moved to the default calendar.",
+          response?.moved || 0,
+          "eventkoi-lite",
+        ),
+        response?.moved || 0,
+      ),
+    });
+  };
+
   // ICS handlers.
   const handleICSUpload = async (e) => {
     const file = e.target.files?.[0];
@@ -164,6 +192,7 @@ export function SettingsImport() {
           totalCount={tec?.total_events || 0}
           result={tecResult}
           onImport={importTEC}
+          onMoveToDefault={moveTecToDefault}
           onViewEvents={() => navigate("/events")}
         />
 
@@ -209,9 +238,23 @@ function IntegrationCard({
   totalCount,
   result,
   onImport,
+  onMoveToDefault,
   onViewEvents,
 }) {
   const inactive = !loading && !installed;
+  const [movingToDefault, setMovingToDefault] = useState(false);
+
+  const handleMoveToDefault = async () => {
+    if (!onMoveToDefault) return;
+    setMovingToDefault(true);
+    try {
+      await onMoveToDefault();
+    } catch (err) {
+      showToastError(err?.message ?? __("Could not move events.", "eventkoi-lite"));
+    } finally {
+      setMovingToDefault(false);
+    }
+  };
 
   return (
     <div className="group flex flex-col rounded-xl border bg-card shadow-sm transition-all duration-200 hover:shadow-md">
@@ -331,6 +374,52 @@ function IntegrationCard({
           </>
         )}
       </div>
+
+      {!loading && done && result?.non_default_count > 0 && (
+        <div className="px-5 py-4 border-t bg-amber-50 dark:bg-amber-950/30">
+          <p className="text-xs leading-relaxed text-amber-900 dark:text-amber-200">
+            {__(
+              "This import includes events across multiple calendars, but EventKoi Lite only displays the default calendar. You can move everything into the default calendar now, or upgrade to Pro to keep them separated.",
+              "eventkoi-lite",
+            )}
+          </p>
+          <Button
+            size="sm"
+            variant="outline"
+            className="mt-3 h-8 text-xs"
+            onClick={handleMoveToDefault}
+            disabled={movingToDefault}
+          >
+            {movingToDefault && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+            {__("Move all events into default calendar", "eventkoi-lite")}
+          </Button>
+        </div>
+      )}
+
+      {!loading && done && result?.recurring_flattened > 0 && (
+        <div className="px-5 py-4 border-t bg-amber-50 dark:bg-amber-950/30">
+          <p className="text-xs leading-relaxed text-amber-900 dark:text-amber-200">
+            {sprintf(
+              /* translators: %d: number of recurring events flattened. */
+              _n(
+                "This import includes %d recurring event. EventKoi Lite doesn't support recurring events, so only its first occurrence was imported as a standard event.",
+                "This import includes %d recurring events. EventKoi Lite doesn't support recurring events, so only the first occurrence of each was imported as a standard event.",
+                result.recurring_flattened,
+                "eventkoi-lite",
+              ),
+              result.recurring_flattened,
+            )}
+          </p>
+          <a
+            href="https://eventkoi.com/upgradeqf35m3ref/"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-3 inline-flex h-8 items-center rounded-md border border-amber-300 bg-white px-3 text-xs font-medium text-amber-900 no-underline hover:bg-amber-100 dark:border-amber-800 dark:bg-transparent dark:text-amber-100"
+          >
+            {__("Upgrade to Pro to import recurring events", "eventkoi-lite")}
+          </a>
+        </div>
+      )}
     </div>
   );
 }
