@@ -494,7 +494,7 @@ class Event {
 			? (string) max( 0, (float) $meta['price_from_amount'] )
 			: '';
 		$price_from_url     = isset( $meta['price_from_url'] ) ? esc_url_raw( (string) $meta['price_from_url'] ) : '';
-		$price_from_details = isset( $meta['price_from_details'] ) ? sanitize_textarea_field( (string) $meta['price_from_details'] ) : '';
+		$price_from_details = isset( $meta['price_from_details'] ) ? wp_kses_post( (string) $meta['price_from_details'] ) : '';
 		$start_date       = array_key_exists( 'start_date', $meta ) ? self::normalize_utc_datetime_iso_string( $meta['start_date'] ) : '';
 		$end_date         = array_key_exists( 'end_date', $meta ) ? self::normalize_utc_datetime_iso_string( $meta['end_date'] ) : '';
 		$type             = ! empty( $meta['type'] ) ? esc_attr( $meta['type'] ) : 'inperson';
@@ -2537,6 +2537,7 @@ class Event {
 	 */
 	public static function sanitize_tickets_agreements( $raw ) {
 		$items = array();
+		$seen  = array();
 
 		if ( ! is_array( $raw ) ) {
 			return $items;
@@ -2552,10 +2553,13 @@ class Event {
 				continue;
 			}
 
+			// A missing or duplicate id would make two checkboxes share one
+			// checkout state, so mint a fresh unique one in either case.
 			$id = sanitize_key( (string) ( $item['id'] ?? '' ) );
-			if ( '' === $id ) {
+			if ( '' === $id || isset( $seen[ $id ] ) ) {
 				$id = 'agr_' . substr( md5( $text . wp_rand() ), 0, 8 );
 			}
+			$seen[ $id ] = true;
 
 			$items[] = array(
 				'id'       => $id,
@@ -3788,22 +3792,34 @@ class Event {
 			return '';
 		}
 
-		$value    = (float) $amount;
+		$value = (float) $amount;
+
+		// A starting price of zero (or a stray negative) is not a price to show;
+		// leave it blank so no "From 0" line appears.
+		if ( $value <= 0 ) {
+			return '';
+		}
+
 		$settings = Settings::get();
 		$currency = strtoupper( (string) ( $settings['currency'] ?? 'USD' ) );
-		$decimals = fmod( $value, 1 ) ? 2 : 0;
 
 		if ( class_exists( '\NumberFormatter' ) ) {
 			$formatter = new \NumberFormatter( get_locale(), \NumberFormatter::CURRENCY );
-			$formatter->setAttribute( \NumberFormatter::MIN_FRACTION_DIGITS, $decimals );
-			$formatter->setAttribute( \NumberFormatter::MAX_FRACTION_DIGITS, $decimals );
+			// Show whole amounts with no decimals ("$25") but keep each currency's
+			// own minor units for fractional amounts ("$25.50", "KWD 25.500"). Floor
+			// so a "from" price never reads higher than the real minimum.
+			if ( 0.0 === fmod( $value, 1 ) ) {
+				$formatter->setAttribute( \NumberFormatter::MIN_FRACTION_DIGITS, 0 );
+				$formatter->setAttribute( \NumberFormatter::MAX_FRACTION_DIGITS, 0 );
+			}
+			$formatter->setAttribute( \NumberFormatter::ROUNDING_MODE, \NumberFormatter::ROUND_FLOOR );
 			$formatted = $formatter->formatCurrency( $value, $currency );
 			if ( false !== $formatted ) {
 				return $formatted;
 			}
 		}
 
-		$symbols = array(
+		$symbols  = array(
 			'USD' => '$',
 			'EUR' => '€',
 			'GBP' => '£',
@@ -3815,7 +3831,8 @@ class Event {
 			'NOK' => 'kr ',
 			'DKK' => 'kr ',
 		);
-		$symbol  = $symbols[ $currency ] ?? $currency . ' ';
+		$symbol   = $symbols[ $currency ] ?? $currency . ' ';
+		$decimals = fmod( $value, 1 ) ? 2 : 0;
 
 		return $symbol . number_format_i18n( $value, $decimals );
 	}
@@ -3850,7 +3867,18 @@ class Event {
 	 * @return string
 	 */
 	public static function rendered_price_from_details() {
-		return esc_html( self::get_price_from_details() );
+		$details = self::get_price_from_details();
+
+		if ( '' === trim( $details ) ) {
+			return '';
+		}
+
+		// Rich-text value: opt out of the frontend Tailwind preflight (which strips
+		// list markers) via `no-eventkoi`, mirroring the rich-text description.
+		return sprintf(
+			'<div class="eventkoi-richtext no-eventkoi">%s</div>',
+			wp_kses_post( $details )
+		);
 	}
 
 	/**
@@ -3880,8 +3908,8 @@ class Event {
 		}
 		$parts[] = '</div>';
 
-		if ( '' !== $details ) {
-			$parts[] = '<div class="text-base text-muted-foreground" style="white-space:pre-line;">' . esc_html( $details ) . '</div>';
+		if ( '' !== trim( $details ) ) {
+			$parts[] = '<div class="eventkoi-richtext no-eventkoi text-base text-muted-foreground">' . wp_kses_post( $details ) . '</div>';
 		}
 
 		if ( '' !== $url ) {
@@ -5320,13 +5348,13 @@ class Event {
 		$outputs = array();
 
 		$weekday_names = array(
-			0 => __( 'Monday', 'eventkoi-lite' ),
-			1 => __( 'Tuesday', 'eventkoi-lite' ),
-			2 => __( 'Wednesday', 'eventkoi-lite' ),
-			3 => __( 'Thursday', 'eventkoi-lite' ),
-			4 => __( 'Friday', 'eventkoi-lite' ),
-			5 => __( 'Saturday', 'eventkoi-lite' ),
-			6 => __( 'Sunday', 'eventkoi-lite' ),
+			0 => __( 'Sunday', 'eventkoi-lite' ),
+			1 => __( 'Monday', 'eventkoi-lite' ),
+			2 => __( 'Tuesday', 'eventkoi-lite' ),
+			3 => __( 'Wednesday', 'eventkoi-lite' ),
+			4 => __( 'Thursday', 'eventkoi-lite' ),
+			5 => __( 'Friday', 'eventkoi-lite' ),
+			6 => __( 'Saturday', 'eventkoi-lite' ),
 		);
 
 		$ordinals = array(
@@ -5437,7 +5465,21 @@ class Event {
 			// 5. Weekly day names
 			if ( 'week' === $frequency && ! empty( $rule['weekdays'] ) ) {
 				$days = array();
-				foreach ( $rule['weekdays'] as $i ) {
+
+				// Order the days in calendar order (from the site's first day of
+				// the week) instead of the order they were selected in. Weekdays
+				// are stored 0=Sunday..6=Saturday, matching WordPress's
+				// start_of_week convention.
+				$summary_weekdays = array_values( array_map( 'intval', (array) $rule['weekdays'] ) );
+				$start_of_week    = (int) get_option( 'start_of_week', 0 );
+				usort(
+					$summary_weekdays,
+					static function ( $a, $b ) use ( $start_of_week ) {
+						return ( ( $a - $start_of_week + 7 ) % 7 ) <=> ( ( $b - $start_of_week + 7 ) % 7 );
+					}
+				);
+
+				foreach ( $summary_weekdays as $i ) {
 					if ( isset( $weekday_names[ $i ] ) ) {
 						$days[] = $weekday_names[ $i ];
 					}
@@ -5477,7 +5519,7 @@ class Event {
 						}
 					}
 					if ( 'week' === $frequency && ! empty( $rule['weekdays'] ) ) {
-						$map   = array( 'MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU' );
+						$map   = array( 'SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA' );
 						$byday = array();
 						foreach ( $rule['weekdays'] as $i ) {
 							if ( isset( $map[ $i ] ) ) {
@@ -5641,7 +5683,7 @@ class Event {
 
 				// 4. Weekly BYDAY
 				if ( 'week' === $freq && ! empty( $rule['weekdays'] ) ) {
-					$map   = array( 'MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU' );
+					$map   = array( 'SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA' );
 					$byday = array();
 					foreach ( $rule['weekdays'] as $i ) {
 						if ( isset( $map[ $i ] ) ) {
