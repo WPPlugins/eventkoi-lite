@@ -19,9 +19,11 @@ import { DateTime } from "luxon";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogHeader,
+  dialogSheetClass,
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
@@ -31,9 +33,12 @@ import {
   wpToLuxonFormat,
 } from "@/lib/date-utils";
 import publicApi, { resolvePublicRestUrl } from "@/lib/public-api";
+import ErrorBoundary from "@/components/ErrorBoundary";
+import { toLocaleTag } from "@/lib/locale-tag";
+import { revealCheckoutNotice } from "./reveal-checkout-notice";
 
 function getSiteTimezone() {
-  const params = typeof eventkoi_params !== "undefined" ? eventkoi_params : {};
+  const params = typeof eventkoi_params !== "undefined" ? window.eventkoi_params : {};
   const normalized = normalizeTimeZone(
     params?.timezone_string ||
       params?.timezone_override ||
@@ -45,7 +50,7 @@ function getSiteTimezone() {
 }
 
 function getEventDisplayTimezone(event = {}) {
-  const params = typeof eventkoi_params !== "undefined" ? eventkoi_params : {};
+  const params = typeof eventkoi_params !== "undefined" ? window.eventkoi_params : {};
 
   if (
     params?.auto_detect_timezone === true ||
@@ -84,8 +89,8 @@ function parseUtcDateTime(value) {
 }
 
 function formatTicketSaleDateTime(value) {
-  const params = typeof eventkoi_params !== "undefined" ? eventkoi_params : {};
-  const locale = (params.locale || "en").replace("_", "-");
+  const params = typeof eventkoi_params !== "undefined" ? window.eventkoi_params : {};
+  const locale = toLocaleTag(params.locale);
   const timePreference = params.time_format || "12";
   const wpDateFormat = params.date_format || "F j, Y";
   const wpTimeFormat =
@@ -148,8 +153,13 @@ function getActiveInstance(event = {}, instanceTs = 0) {
       const start = new Date(Number(instanceTs) * 1000);
       const startBase = new Date(rule.start_date);
       const endBase = new Date(rule.end_date || rule.start_date);
-      const duration = endBase.getTime() - startBase.getTime();
-      const end = new Date(start.getTime() + Math.max(duration, 0));
+      const rawDuration = endBase.getTime() - startBase.getTime();
+      // A malformed rule date yields NaN here, which would make the derived
+      // end date invalid and throw when serialized below.
+      const duration = Number.isFinite(rawDuration)
+        ? Math.max(rawDuration, 0)
+        : 0;
+      const end = new Date(start.getTime() + duration);
       return {
         start_date: start.toISOString(),
         end_date: end.toISOString(),
@@ -182,7 +192,23 @@ function getActiveInstance(event = {}, instanceTs = 0) {
 }
 
 function formatEventDateLine(event = {}, instanceTs = 0) {
-  const instance = getActiveInstance(event, instanceTs);
+  // One ticket covers every date, so the buyer sees all of them.
+  if (event.is_package && Array.isArray(event.event_days)) {
+    return [...event.event_days]
+      .sort(
+        (a, b) =>
+          getDateStartSeconds(a?.start_date) -
+          getDateStartSeconds(b?.start_date),
+      )
+      .map((day) => formatInstanceDateLine(event, day))
+      .filter(Boolean)
+      .join("\n");
+  }
+
+  return formatInstanceDateLine(event, getActiveInstance(event, instanceTs));
+}
+
+function formatInstanceDateLine(event, instance) {
   if (!instance?.start_date) return "";
 
   const displayEvent = {
@@ -200,7 +226,7 @@ function formatEventDateLine(event = {}, instanceTs = 0) {
     buildTimeline(
       displayEvent,
       getEventDisplayTimezone(event),
-      eventkoi_params?.time_format || "12",
+      window.eventkoi_params?.time_format || "12",
     ) || ""
   );
 }
@@ -248,7 +274,7 @@ function getRenderedEventDatetimeText(mountEl = null, instanceTs = 0) {
         .forEach((n) => n.remove());
 
       const text = clone.textContent?.replace(/\s+/g, " ").trim() || "";
-      if (text) {
+      if (text && !rendered.includes(text)) {
         rendered.push(text);
       }
     }
@@ -335,6 +361,19 @@ function readCheckoutSuccessFromUrl() {
   return wcOrderId ? `wc_${wcOrderId}` : sessionId || "success";
 }
 
+function readCheckoutFreeFromUrl() {
+  if (typeof window === "undefined") {
+    return false;
+  }
+
+  const url = new URL(window.location.href);
+  const hashParams = new URLSearchParams(url.hash.replace(/^#/, ""));
+
+  return (
+    url.searchParams.get("ek_free") === "1" || hashParams.get("ek_free") === "1"
+  );
+}
+
 function clearCheckoutSuccessFromUrl() {
   if (typeof window === "undefined") {
     return;
@@ -345,6 +384,8 @@ function clearCheckoutSuccessFromUrl() {
   url.searchParams.delete("ek_checkout");
   url.searchParams.delete("ek_stripe_session_id");
   url.searchParams.delete("ek_wc_order_id");
+  url.searchParams.delete("ek_free");
+  hashParams.delete("ek_free");
   hashParams.delete("ek_checkout");
   hashParams.delete("ek_stripe_session_id");
   hashParams.delete("ek_wc_order_id");
@@ -370,6 +411,18 @@ const formatPrice = (value, currency = "USD") => {
     return `${currency} ${amount}`;
   }
 };
+
+function isSettingEnabled(value, defaultValue = false) {
+  if (value === true || value === 1 || value === "1" || value === "true") {
+    return true;
+  }
+
+  if (value === false || value === 0 || value === "0" || value === "false") {
+    return false;
+  }
+
+  return defaultValue;
+}
 
 function getTicketLimits(ticket) {
   const remainingCount =
@@ -435,6 +488,9 @@ function TicketsWidget({ eventId, instanceTs, mountEl }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
+  // What had focus when the dialog opened (the button that opened it), so
+  // closing can hand focus back to it.
+  const dialogReturnFocusRef = useRef(null);
   const [dialogStep, setDialogStep] = useState("tickets");
   const [checkoutError, setCheckoutError] = useState("");
   const [isCheckoutLoading, setIsCheckoutLoading] = useState(false);
@@ -446,17 +502,23 @@ function TicketsWidget({ eventId, instanceTs, mountEl }) {
     () => readCheckoutSuccessFromUrl(),
   );
   const checkoutConfirmationSentRef = useRef(false);
+  const checkoutNoticeRef = useRef(null);
   const checkoutSuccessFromUrl = readCheckoutSuccessFromUrl();
   const checkoutSuccessValue = checkoutSuccessSessionId || checkoutSuccessFromUrl;
+  const [checkoutWasFree] = useState(() => readCheckoutFreeFromUrl());
   const [quantities, setQuantities] = useState({});
-  const checkoutCustomFields = Array.isArray(eventkoi_params?.checkout_fields)
-    ? eventkoi_params.checkout_fields
+  const checkoutCustomFields = Array.isArray(window.eventkoi_params?.checkout_fields)
+    ? window.eventkoi_params.checkout_fields
     : [];
   const [checkoutFieldValues, setCheckoutFieldValues] = useState({});
+  // Who each ticket is for, keyed "ticketId:seatNumber".
+  const [attendees, setAttendees] = useState({});
+  const [firstTicketIsBuyer, setFirstTicketIsBuyer] = useState(false);
+  const [emailEachAttendee, setEmailEachAttendee] = useState(false);
   const [billing, setBilling] = useState(() => ({
-    first_name: String(eventkoi_params?.rsvp_user?.first_name || "").trim(),
-    last_name: String(eventkoi_params?.rsvp_user?.last_name || "").trim(),
-    email: String(eventkoi_params?.rsvp_user?.email || "").trim(),
+    first_name: String(window.eventkoi_params?.rsvp_user?.first_name || "").trim(),
+    last_name: String(window.eventkoi_params?.rsvp_user?.last_name || "").trim(),
+    email: String(window.eventkoi_params?.rsvp_user?.email || "").trim(),
   }));
 
   useEffect(() => {
@@ -521,13 +583,32 @@ function TicketsWidget({ eventId, instanceTs, mountEl }) {
   const allRequiredAgreementsAccepted = eventAgreements.every(
     (item) => item.required === false || !!agreementsAccepted[item.id],
   );
-  const showUnavailableTickets = true;
+  // Split visibility flags; each falls back to the legacy catch-all value
+  // for events saved before the toggle became three switches.
+  const legacyShowUnavailable = data?.tickets_show_unavailable;
+  const showSoldOutTickets = isSettingEnabled(
+    data?.tickets_show_sold_out ?? legacyShowUnavailable,
+    false,
+  );
+  const showUpcomingTickets = isSettingEnabled(
+    data?.tickets_show_upcoming ?? legacyShowUnavailable,
+    false,
+  );
+  const showEndedTickets = isSettingEnabled(
+    data?.tickets_show_ended ?? legacyShowUnavailable,
+    false,
+  );
   const visibleTickets = useMemo(
     () =>
-      showUnavailableTickets
-        ? tickets
-        : tickets.filter((ticket) => !getTicketLimits(ticket).unavailable),
-    [tickets, showUnavailableTickets],
+      tickets.filter((ticket) => {
+        const { soldOut, saleNotStarted, saleEnded, unavailable } =
+          getTicketLimits(ticket);
+        if (!unavailable) return true;
+        if (soldOut) return showSoldOutTickets;
+        if (saleNotStarted) return showUpcomingTickets;
+        return showEndedTickets;
+      }),
+    [tickets, showSoldOutTickets, showUpcomingTickets, showEndedTickets],
   );
   const soldOutTickets = useMemo(
     () => tickets.filter((ticket) => getTicketLimits(ticket).soldOut),
@@ -560,6 +641,26 @@ function TicketsWidget({ eventId, instanceTs, mountEl }) {
   }, [displayTickets]);
 
   useEffect(() => {
+    if (!mountEl) return undefined;
+    const openFromOutside = () => {
+      const soldOut =
+        displayTickets.length > 0 &&
+        displayTickets.every((ticket) => getTicketLimits(ticket).soldOut);
+      if (!soldOut) {
+        setIsDialogOpen(true);
+      }
+    };
+    mountEl.addEventListener("eventkoi:open-tickets", openFromOutside);
+    if (mountEl.dataset.eventkoiAutoOpen) {
+      // Mounted on demand by a #buy-tickets link: open straight away.
+      delete mountEl.dataset.eventkoiAutoOpen;
+      openFromOutside();
+    }
+    return () =>
+      mountEl.removeEventListener("eventkoi:open-tickets", openFromOutside);
+  }, [mountEl, displayTickets]);
+
+  useEffect(() => {
     if (!isDialogOpen) {
       setDialogStep("tickets");
       setCheckoutError("");
@@ -582,6 +683,16 @@ function TicketsWidget({ eventId, instanceTs, mountEl }) {
     setCheckoutSuccessSessionId(successFromUrl);
     clearCheckoutSuccessFromUrl();
   }, []);
+
+  // Coming back from checkout: the result notice is inside the ticket box,
+  // which on phones is often below the fold. Bring it into view once the box
+  // has rendered.
+  useEffect(() => {
+    if (loading || !checkoutSuccessValue) {
+      return;
+    }
+    revealCheckoutNotice(checkoutNoticeRef.current);
+  }, [loading, checkoutSuccessValue]);
 
   useEffect(() => {
     const sessionId = String(checkoutSuccessValue || "").trim();
@@ -645,15 +756,17 @@ function TicketsWidget({ eventId, instanceTs, mountEl }) {
   const eventInstanceTitle = decodeEntities(
     data?.event_instance_title ||
       data?.instance_title ||
-      eventkoi_params?.event?.instance_title ||
+      window.eventkoi_params?.event?.instance_title ||
       "",
   );
-  const eventMeta = data?.event || eventkoi_params?.event || {};
+  const eventMeta = data?.event || window.eventkoi_params?.event || {};
   const footerEventTitle = decodeEntities(eventMeta?.title || eventTitle || "");
   const checkoutEventTitle = footerEventTitle || eventTitle || eventInstanceTitle;
   const checkoutEventInstanceTitle = eventInstanceTitle || checkoutEventTitle;
   const footerEventLocation = formatEventLocationLine(eventMeta);
-  const renderedEventDate = getRenderedEventDatetimeText(mountEl, instanceTs);
+  const renderedEventDate = eventMeta?.is_package
+    ? ""
+    : getRenderedEventDatetimeText(mountEl, instanceTs);
   const footerEventDate =
     renderedEventDate ||
     formatEventDateLine(eventMeta, instanceTs);
@@ -677,6 +790,64 @@ function TicketsWidget({ eventId, instanceTs, mountEl }) {
         .filter(Boolean),
     [displayTickets, quantities],
   );
+
+  const attendeeMode = ["optional", "required"].includes(
+    data?.tickets_attendee_details,
+  )
+    ? data.tickets_attendee_details
+    : "off";
+  const collectAttendees = attendeeMode !== "off";
+
+  // One card per seat: "[ticket] - Ticket 2 of 3".
+  const attendeeSeats = useMemo(() => {
+    if (!collectAttendees) return [];
+    const seats = [];
+    selectedTicketItems.forEach((item) => {
+      for (let seat = 1; seat <= item.quantity; seat += 1) {
+        seats.push({
+          key: `${item.ticket_id}:${seat}`,
+          ticket_id: item.ticket_id,
+          ticket_name: item.name,
+          seat,
+          count: item.quantity,
+        });
+      }
+    });
+    return seats;
+  }, [collectAttendees, selectedTicketItems]);
+
+  const buyerFullName = [billing.first_name, billing.last_name]
+    .map((part) => String(part || "").trim())
+    .filter(Boolean)
+    .join(" ");
+
+  const getSeatAttendee = (seat, index) => {
+    if (index === 0 && firstTicketIsBuyer) {
+      return { name: buyerFullName, email: String(billing.email || "").trim() };
+    }
+    const entry = attendees[seat.key] || {};
+    return {
+      name: String(entry.name || "").trim(),
+      email: String(entry.email || "").trim(),
+    };
+  };
+
+  const attendeeEntries = attendeeSeats.map((seat, index) => ({
+    ...seat,
+    ...getSeatAttendee(seat, index),
+  }));
+  const isValidEmail = (value) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+  const missingAttendeeNames =
+    attendeeMode === "required" &&
+    attendeeEntries.some((entry) => entry.name === "");
+  const invalidAttendeeEmails = attendeeEntries.some(
+    (entry) => entry.email !== "" && !isValidEmail(entry.email),
+  );
+  const missingAttendeeEmails =
+    emailEachAttendee && attendeeEntries.some((entry) => entry.email === "");
+  const hasValidAttendees =
+    !collectAttendees ||
+    (!missingAttendeeNames && !invalidAttendeeEmails && !missingAttendeeEmails);
 
   const summaryDate =
     renderedEventDate ||
@@ -770,7 +941,9 @@ function TicketsWidget({ eventId, instanceTs, mountEl }) {
 
   const priceRange =
     minPrice === maxPrice
-      ? formatTicketCurrency(minPrice)
+      ? minPrice === 0
+        ? __("Free", "eventkoi-lite")
+        : formatTicketCurrency(minPrice)
       : `${formatTicketCurrency(minPrice)}-${formatTicketCurrency(
           maxPrice,
         ).replace(/^[^0-9]+/, "")}`;
@@ -973,6 +1146,7 @@ function TicketsWidget({ eventId, instanceTs, mountEl }) {
     lastNameValue !== "" &&
     hasValidBillingEmail &&
     hasRequiredCheckoutFields &&
+    hasValidAttendees &&
     (!eventTermsRequired || termsAccepted) &&
     allRequiredAgreementsAccepted;
 
@@ -987,6 +1161,25 @@ function TicketsWidget({ eventId, instanceTs, mountEl }) {
     }
     if (!hasValidBillingEmail) {
       setCheckoutError(__("Please enter a valid email address.", "eventkoi-lite"));
+      return;
+    }
+    if (missingAttendeeNames) {
+      setCheckoutError(__("Please enter a name for each ticket.", "eventkoi-lite"));
+      return;
+    }
+    if (invalidAttendeeEmails) {
+      setCheckoutError(
+        __("Please enter a valid email address for each attendee.", "eventkoi-lite")
+      );
+      return;
+    }
+    if (missingAttendeeEmails) {
+      setCheckoutError(
+        __(
+          "Add an email address for each attendee to send them their own ticket.",
+          "eventkoi-lite"
+        )
+      );
       return;
     }
     if (eventTermsRequired && !termsAccepted) {
@@ -1083,18 +1276,28 @@ function TicketsWidget({ eventId, instanceTs, mountEl }) {
           checkout_attempt_id: checkoutAttemptId,
           return_url: returnUrl.toString(),
           checkout_note: checkoutNote,
-          wp_user_id: Number(eventkoi_params?.rsvp_user?.id) || 0,
+          wp_user_id: Number(window.eventkoi_params?.rsvp_user?.id) || 0,
           wp_user_label:
             String(
-              eventkoi_params?.rsvp_user?.username ||
-                eventkoi_params?.rsvp_user?.user_login ||
-                eventkoi_params?.rsvp_user?.name ||
+              window.eventkoi_params?.rsvp_user?.username ||
+                window.eventkoi_params?.rsvp_user?.user_login ||
+                window.eventkoi_params?.rsvp_user?.name ||
                 ""
             ).trim() || "",
           first_name: String(billing.first_name || "").trim(),
           last_name: String(billing.last_name || "").trim(),
           email,
           fields: checkoutFieldValues,
+          ...(collectAttendees
+            ? {
+                attendees: attendeeEntries.map((entry) => ({
+                  ticket_id: entry.ticket_id,
+                  name: entry.name,
+                  email: entry.email,
+                })),
+                email_attendees: emailEachAttendee ? "1" : "",
+              }
+            : {}),
           terms_accepted: termsAccepted ? "1" : "",
           agreements_accepted: eventAgreements
             .filter((item) => !!agreementsAccepted[item.id])
@@ -1114,6 +1317,16 @@ function TicketsWidget({ eventId, instanceTs, mountEl }) {
       if (!hostedUrl) {
         throw new Error(__("Checkout URL is missing.", "eventkoi-lite"));
       }
+      if (payload?.free_order) {
+        try {
+          const freeUrl = new URL(hostedUrl, window.location.href);
+          freeUrl.searchParams.set("ek_free", "1");
+          window.location.href = freeUrl.toString();
+          return;
+        } catch (e) {
+          // Fall through to the plain return URL.
+        }
+      }
       window.location.href = hostedUrl;
     } catch (err) {
       setCheckoutError(
@@ -1126,16 +1339,23 @@ function TicketsWidget({ eventId, instanceTs, mountEl }) {
   };
 
   return (
-    <div className="eventkoi-tickets__widget w-full max-w-[450px] rounded-[10px] border p-6" style={{ backgroundColor: '#f3f3f3', borderColor: '#eeeeee' }}>
+    <div className="eventkoi-tickets__widget w-full max-w-[450px] rounded-[10px] border p-6" style={{ backgroundColor: '#f3f3f3', borderColor: '#dcdcdc' }}>
       <div className="flex flex-col gap-6">
         {checkoutSuccessValue && checkoutSuccessValue !== "pending" ? (
-          <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3">
+          <div
+            ref={checkoutNoticeRef}
+            tabIndex={-1}
+            role="status"
+            className="eventkoi-tickets__checkout-notice rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 outline-none"
+          >
             <div className="flex items-start justify-between gap-3">
               <div className="flex min-w-0 items-start gap-2">
                 <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-600" />
                 <div className="min-w-0">
                   <div className="text-sm font-medium text-emerald-900">
-                    {__("Payment successful", "eventkoi-lite")}
+                    {checkoutWasFree
+                      ? __("You're booked", "eventkoi-lite")
+                      : __("Payment successful", "eventkoi-lite")}
                   </div>
                   <div className="mt-0.5 text-xs text-emerald-800">
                     {__(
@@ -1160,7 +1380,12 @@ function TicketsWidget({ eventId, instanceTs, mountEl }) {
           </div>
         ) : null}
         {checkoutSuccessValue === "pending" ? (
-          <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3">
+          <div
+            ref={checkoutNoticeRef}
+            tabIndex={-1}
+            role="status"
+            className="eventkoi-tickets__checkout-notice rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 outline-none"
+          >
             <div className="flex items-start justify-between gap-3">
               <div className="flex min-w-0 items-start gap-2">
                 <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-amber-600" />
@@ -1255,8 +1480,30 @@ function TicketsWidget({ eventId, instanceTs, mountEl }) {
 
         <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
           <DialogContent
-            className="eventkoi-front w-[95vw] max-w-[900px] gap-0 overflow-hidden p-0"
-            onOpenAutoFocus={(event) => event.preventDefault()}
+            className={`eventkoi-front ${dialogSheetClass} sm:max-w-[900px] focus:outline-none`}
+            // Do not jump to the first quantity button (on a phone that
+            // scrolls the sheet), but do move focus into the dialog. Left on
+            // the page behind, Tab walked the page under the overlay and
+            // Escape could not hand focus back to the Get tickets button.
+            onOpenAutoFocus={(event) => {
+              event.preventDefault();
+              const active = document.activeElement;
+              dialogReturnFocusRef.current =
+                active instanceof HTMLElement && active !== document.body
+                  ? active
+                  : null;
+              event.currentTarget.focus({ preventScroll: true });
+            }}
+            // The dialog is opened from a plain button (and from #buy-tickets
+            // links), not a Radix trigger, so Radix has nothing to return
+            // focus to on its own.
+            onCloseAutoFocus={(event) => {
+              const opener = dialogReturnFocusRef.current;
+              if (opener && document.contains(opener)) {
+                event.preventDefault();
+                opener.focus({ preventScroll: true });
+              }
+            }}
           >
             <DialogHeader className="sr-only">
               <DialogTitle>{__("Ticket checkout", "eventkoi-lite")}</DialogTitle>
@@ -1269,12 +1516,13 @@ function TicketsWidget({ eventId, instanceTs, mountEl }) {
             </DialogHeader>
             {dialogStep === "tickets" ? (
               <>
-                <div className="p-5 pb-8 sm:p-6 sm:pb-10">
+                <div className="flex-none p-5 pb-8 sm:p-6 sm:pb-10">
                   <div className="text-2xl font-semibold leading-none text-foreground">
                     {__("Buy tickets", "eventkoi-lite")}
                   </div>
                 </div>
 
+                <DialogBody>
                 <div className="px-5 sm:px-6">
                   {displayTickets.map((ticket, idx) => {
                     const qty = Math.max(
@@ -1299,7 +1547,7 @@ function TicketsWidget({ eventId, instanceTs, mountEl }) {
                           <div className="h-px w-full bg-border" />
                         ) : null}
                         <div
-                          className={`grid grid-cols-[1fr_auto] gap-6 py-6 ${
+                          className={`grid grid-cols-1 gap-4 py-6 sm:grid-cols-[1fr_auto] sm:gap-6 ${
                             idx === 0 ? "pt-0" : ""
                           }`}
                         >
@@ -1308,9 +1556,9 @@ function TicketsWidget({ eventId, instanceTs, mountEl }) {
                               <Ticket className="size-5 shrink-0 text-foreground" aria-hidden="true" />
                               <div className="min-w-0">
                                 <div className="text-[20px] font-semibold leading-none text-foreground tabular-nums">
-                                  {formatTicketCurrency(
-                                    Number(ticket.price) || 0,
-                                  )}
+                                  {(Number(ticket.price) || 0) === 0
+                                    ? __("Free", "eventkoi-lite")
+                                    : formatTicketCurrency(Number(ticket.price) || 0)}
                                 </div>
                                 <div className="mt-1 text-sm font-medium leading-tight text-foreground">
                                   {ticket.name}
@@ -1337,6 +1585,13 @@ function TicketsWidget({ eventId, instanceTs, mountEl }) {
                                       ),
                                       ticketSaleStart,
                                       ticketSaleEnd,
+                                    )}
+                                  </div>
+                                ) : saleNotStarted && ticketSaleStart ? (
+                                  <div className="mt-2 text-xs font-semibold text-muted-foreground">
+                                    {sprintf(
+                                      __("Ticket sales starts on %s.", "eventkoi-lite"),
+                                      ticketSaleStart,
                                     )}
                                   </div>
                                 ) : saleEnded && ticketSaleEnd ? (
@@ -1375,7 +1630,7 @@ function TicketsWidget({ eventId, instanceTs, mountEl }) {
                             </div>
                           </div>
 
-                          <div className="flex min-w-[180px] flex-col items-end justify-center">
+                          <div className="flex min-w-0 flex-col items-start justify-center sm:min-w-[180px] sm:items-end">
                             <div className="flex flex-col items-center">
                               <div className="flex items-center gap-2">
                                 <button
@@ -1462,29 +1717,30 @@ function TicketsWidget({ eventId, instanceTs, mountEl }) {
                       : __("This event is sold out.", "eventkoi-lite")}
                   </div>
                 ) : null}
+                </DialogBody>
 
-                <div className="border-t border-border bg-muted/30 px-5 py-5 sm:px-6 sm:py-6">
-                  <div className="grid grid-cols-[1fr_auto] items-center gap-4">
-                    <div>
+                <div className="flex-none border-t border-border bg-muted/30 px-5 py-5 sm:px-6 sm:py-6">
+                  <div className="flex flex-col gap-4 sm:grid sm:grid-cols-[1fr_auto] sm:items-center">
+                    <div className="min-w-0">
                       <div className="text-[18px] font-medium leading-tight text-foreground">
                         {footerEventTitle}
                       </div>
                       {footerEventLocation ? (
                         <div className="mt-1 flex items-start gap-2 text-sm text-foreground">
                           <MapPin className="mt-0.5 size-4 shrink-0" />
-                          <span>{footerEventLocation}</span>
+                          <span className="min-w-0 [overflow-wrap:anywhere]">{footerEventLocation}</span>
                         </div>
                       ) : null}
                       {footerEventDate ? (
                         <div className="mt-1 flex items-start gap-2 text-sm text-foreground">
                           <Calendar className="mt-0.5 size-4 shrink-0" />
-                          <span>{footerEventDate}</span>
+                          <span className="whitespace-pre-line">{footerEventDate}</span>
                         </div>
                       ) : null}
                     </div>
 
-                    <div className="flex flex-col items-end justify-center gap-3">
-                      <div className="flex items-center gap-3 leading-none">
+                    <div className="flex flex-col items-stretch justify-center gap-3 sm:items-end">
+                      <div className="flex items-center justify-between gap-3 leading-none sm:justify-start">
                         <span className="text-sm leading-none text-muted-foreground">
                           {__("Total", "eventkoi-lite")}
                         </span>
@@ -1494,10 +1750,10 @@ function TicketsWidget({ eventId, instanceTs, mountEl }) {
                           </span>
                         </span>
                       </div>
-                      <div className="flex items-center gap-5">
+                      <div className="flex flex-wrap items-center justify-between gap-3 sm:justify-end sm:gap-5">
                         <button
                           type="button"
-                          className="text-sm leading-[20px] text-foreground border-0 border-b border-transparent hover:border-foreground transition-none"
+                          className="shrink-0 text-sm leading-[20px] text-foreground border-0 border-b border-transparent hover:border-foreground transition-none"
                           onClick={() => {
                             const cleared = {};
                             displayTickets.forEach((ticket) => {
@@ -1543,7 +1799,7 @@ function TicketsWidget({ eventId, instanceTs, mountEl }) {
                 </div>
               </>
             ) : (
-              <div className="p-5 pt-10 pb-8 sm:p-6 sm:pt-10 sm:pb-10">
+              <DialogBody className="p-5 pt-10 pb-8 sm:p-6 sm:pt-10 sm:pb-10">
                 <DialogHeader className="sr-only">
                   <DialogTitle>
                     {__("Checkout", "eventkoi-lite")}
@@ -1553,7 +1809,7 @@ function TicketsWidget({ eventId, instanceTs, mountEl }) {
                   </DialogDescription>
                 </DialogHeader>
 
-                <div className="grid gap-12 md:grid-cols-[1fr_320px]">
+                <div className="grid grid-cols-1 gap-12 md:grid-cols-[1fr_320px]">
                   <form
                     className="space-y-4"
                     onSubmit={(event) => {
@@ -1575,6 +1831,7 @@ function TicketsWidget({ eventId, instanceTs, mountEl }) {
                           className="font-medium text-[13px] text-foreground"
                         >
                           {__("First name", "eventkoi-lite")}
+                          <span aria-hidden="true" className="text-destructive"> *</span>
                         </label>
                         <input
                           id={firstNameId}
@@ -1614,6 +1871,7 @@ function TicketsWidget({ eventId, instanceTs, mountEl }) {
                           className="font-medium text-[13px] text-foreground"
                         >
                           {__("Last name", "eventkoi-lite")}
+                          <span aria-hidden="true" className="text-destructive"> *</span>
                         </label>
                         <input
                           id={lastNameId}
@@ -1654,6 +1912,7 @@ function TicketsWidget({ eventId, instanceTs, mountEl }) {
                         className="font-medium text-[13px] text-foreground"
                       >
                         {__("Email address", "eventkoi-lite")}
+                        <span aria-hidden="true" className="text-destructive"> *</span>
                       </label>
                       <input
                         id={emailId}
@@ -1701,6 +1960,156 @@ function TicketsWidget({ eventId, instanceTs, mountEl }) {
                         )}
                       </p>
                     </div>
+
+                    {collectAttendees && attendeeSeats.length > 0 ? (
+                      <div className="space-y-3 pt-2">
+                        <div className="space-y-1">
+                          <div className="font-medium text-[13px] text-foreground">
+                            {__("Attendees", "eventkoi-lite")}
+                          </div>
+                          <p className="text-xs text-muted-foreground">
+                            {attendeeMode === "required"
+                              ? __(
+                                  "Enter the name of the person using each ticket.",
+                                  "eventkoi-lite",
+                                )
+                              : __(
+                                  "Optional. Tell us who each ticket is for.",
+                                  "eventkoi-lite",
+                                )}
+                          </p>
+                        </div>
+
+                        {attendeeSeats.map((seat, index) => {
+                          const isBuyerSeat = index === 0 && firstTicketIsBuyer;
+                          const entry = getSeatAttendee(seat, index);
+                          const nameId = `${idPrefix}-attendee-${seat.key}-name`;
+                          const emailId = `${idPrefix}-attendee-${seat.key}-email`;
+                          const nameInvalid =
+                            checkoutAttempted &&
+                            attendeeMode === "required" &&
+                            entry.name === "";
+                          const emailInvalid =
+                            checkoutAttempted &&
+                            ((entry.email !== "" && !isValidEmail(entry.email)) ||
+                              (emailEachAttendee && entry.email === ""));
+                          const setSeatValue = (field, value) =>
+                            setAttendees((prev) => ({
+                              ...prev,
+                              [seat.key]: { ...(prev[seat.key] || {}), [field]: value },
+                            }));
+                          const inputClass = (invalid) =>
+                            `h-10 w-full rounded-md border bg-background px-3 text-sm text-foreground outline-none focus-visible:ring-2 disabled:bg-muted/40 disabled:text-muted-foreground ${
+                              invalid
+                                ? "border-destructive focus-visible:ring-destructive"
+                                : "border-input focus-visible:ring-ring"
+                            }`;
+
+                          return (
+                            <div
+                              key={seat.key}
+                              className="space-y-3 rounded-md border border-border p-4"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="text-[13px] font-medium text-foreground">
+                                  {sprintf(
+                                    /* translators: 1: ticket name, 2: seat number, 3: seats of this ticket type */
+                                    __("%1$s - Ticket %2$d of %3$d", "eventkoi-lite"),
+                                    seat.ticket_name,
+                                    seat.seat,
+                                    seat.count,
+                                  )}
+                                </div>
+                                {index === 0 ? (
+                                  <label
+                                    htmlFor={`${idPrefix}-attendee-self`}
+                                    className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer"
+                                  >
+                                    <input
+                                      id={`${idPrefix}-attendee-self`}
+                                      type="checkbox"
+                                      checked={firstTicketIsBuyer}
+                                      onChange={(event) =>
+                                        setFirstTicketIsBuyer(event.target.checked)
+                                      }
+                                      className="size-4 rounded border-input"
+                                    />
+                                    {__("This ticket is for me", "eventkoi-lite")}
+                                  </label>
+                                ) : null}
+                              </div>
+                              <div className="grid gap-3 sm:grid-cols-2">
+                                <div className="space-y-1.5">
+                                  <label
+                                    htmlFor={nameId}
+                                    className="text-xs font-medium text-foreground"
+                                  >
+                                    {__("Name", "eventkoi-lite")}
+                                    {attendeeMode === "required" ? (
+                                      <span aria-hidden="true" className="text-destructive"> *</span>
+                                    ) : null}
+                                  </label>
+                                  <input
+                                    id={nameId}
+                                    type="text"
+                                    autoComplete="off"
+                                    value={entry.name}
+                                    disabled={isBuyerSeat}
+                                    required={attendeeMode === "required"}
+                                    aria-invalid={nameInvalid ? "true" : "false"}
+                                    onChange={(event) =>
+                                      setSeatValue("name", event.target.value)
+                                    }
+                                    className={inputClass(nameInvalid)}
+                                  />
+                                </div>
+                                <div className="space-y-1.5">
+                                  <label
+                                    htmlFor={emailId}
+                                    className="text-xs font-medium text-foreground"
+                                  >
+                                    {__("Email", "eventkoi-lite")}
+                                  </label>
+                                  <input
+                                    id={emailId}
+                                    type="email"
+                                    autoComplete="off"
+                                    value={entry.email}
+                                    disabled={isBuyerSeat}
+                                    aria-invalid={emailInvalid ? "true" : "false"}
+                                    onChange={(event) =>
+                                      setSeatValue("email", event.target.value)
+                                    }
+                                    className={inputClass(emailInvalid)}
+                                  />
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+
+                        <label
+                          htmlFor={`${idPrefix}-attendee-emails`}
+                          className="flex items-start gap-2.5 text-xs leading-relaxed text-muted-foreground cursor-pointer"
+                        >
+                          <input
+                            id={`${idPrefix}-attendee-emails`}
+                            type="checkbox"
+                            checked={emailEachAttendee}
+                            onChange={(event) =>
+                              setEmailEachAttendee(event.target.checked)
+                            }
+                            className="mt-0.5 size-4 shrink-0 rounded border-input"
+                          />
+                          <span>
+                            {__(
+                              "Email each attendee their own ticket. You still receive all of them.",
+                              "eventkoi-lite",
+                            )}
+                          </span>
+                        </label>
+                      </div>
+                    ) : null}
 
                     {checkoutCustomFields.map((field) => {
                       const fieldId = `eventkoi-checkout-field-${field.key}`;
@@ -1934,13 +2343,13 @@ function TicketsWidget({ eventId, instanceTs, mountEl }) {
                       {footerEventLocation ? (
                         <div className="mt-3 flex items-start gap-2 text-sm text-foreground">
                           <MapPin className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                          <span>{footerEventLocation}</span>
+                          <span className="min-w-0 [overflow-wrap:anywhere]">{footerEventLocation}</span>
                         </div>
                       ) : null}
                       {footerEventDate ? (
                         <div className="mt-2.5 flex items-start gap-2 text-sm text-foreground">
                           <Calendar className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                          <span>{footerEventDate}</span>
+                          <span className="whitespace-pre-line">{footerEventDate}</span>
                         </div>
                       ) : null}
                     </div>
@@ -1975,7 +2384,7 @@ function TicketsWidget({ eventId, instanceTs, mountEl }) {
                     </div>
                   </div>
                 </div>
-              </div>
+              </DialogBody>
             )}
           </DialogContent>
         </Dialog>
@@ -1984,6 +2393,62 @@ function TicketsWidget({ eventId, instanceTs, mountEl }) {
   );
 }
 
+// Any link to #buy-tickets (a Button block, for example) opens the ticket
+// dialog, like #event-share and #add-to-cal do for their overlays. The event
+// comes from the link's data-event-id, from a #buy-tickets-123 style URL, or
+// from the query loop row around the link; with none of those the first
+// ticket widget on the page is used. When no widget is mounted for that
+// event, one is created off-screen so the dialog still opens, for example
+// from a button on the front page.
+function openTicketsFromLink(event) {
+  const link =
+    event.target && event.target.closest
+      ? event.target.closest('a[href*="#buy-tickets"]')
+      : null;
+  if (!link) return;
+  const hash = String(link.hash || link.getAttribute("href") || "");
+  if (!/^#buy-tickets(?:[-_=]\d+)?$/.test(hash)) return;
+  const hashId = (hash.match(/[-_=](\d+)$/) || [])[1];
+  const row = link.closest("[data-event-id]");
+  const wantedId =
+    Number(link.getAttribute("data-event-id")) ||
+    Number(hashId) ||
+    (row ? Number(row.getAttribute("data-event-id")) : 0) ||
+    0;
+  const wantedInstance =
+    Number(link.getAttribute("data-instance-ts")) ||
+    (row ? Number(row.getAttribute("data-instance-ts")) : 0) ||
+    0;
+  const widgets = Array.from(document.querySelectorAll(".eventkoi-tickets"));
+  let target = wantedId
+    ? widgets.find(
+        (el) =>
+          Number(el.getAttribute("data-event-id")) === wantedId &&
+          (!wantedInstance ||
+            Number(el.getAttribute("data-instance-ts") || 0) === wantedInstance),
+      )
+    : widgets[0];
+  if (!target && !wantedId) return;
+  event.preventDefault();
+  if (target) {
+    target.dispatchEvent(new CustomEvent("eventkoi:open-tickets"));
+    return;
+  }
+  const wrapper = document.createElement("div");
+  wrapper.className = "eventkoi-front";
+  wrapper.hidden = true;
+  target = document.createElement("div");
+  target.className = "eventkoi-tickets";
+  target.setAttribute("data-event-id", String(wantedId));
+  target.setAttribute("data-instance-ts", String(wantedInstance));
+  target.dataset.eventkoiAutoOpen = "1";
+  wrapper.appendChild(target);
+  document.body.appendChild(wrapper);
+  mountTicketsWidgets();
+}
+
+document.addEventListener("click", openTicketsFromLink);
+
 function mountTicketsWidgets() {
   document.querySelectorAll(".eventkoi-tickets").forEach((el) => {
     if (el.dataset.eventkoiMounted) return;
@@ -1991,7 +2456,9 @@ function mountTicketsWidgets() {
     const instanceTs = getInstanceTsFromDom(el);
     const root = createRoot(el);
     root.render(
-      <TicketsWidget eventId={eventId} instanceTs={instanceTs} mountEl={el} />,
+      <ErrorBoundary>
+        <TicketsWidget eventId={eventId} instanceTs={instanceTs} mountEl={el} />
+      </ErrorBoundary>,
     );
     el.dataset.eventkoiMounted = "true";
   });

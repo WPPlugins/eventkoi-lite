@@ -1,3 +1,4 @@
+import { CalendarHeaderPopover } from "@/components/calendar/CalendarHeaderPopover";
 import { CalendarToolbar } from "@/components/calendar/calendar-toolbar";
 import { EventPopover } from "@/components/calendar/EventPopover";
 import { ListView } from "@/components/calendar/list-view";
@@ -11,6 +12,7 @@ import apiRequest from "@wordpress/api-fetch";
 import { InspectorControls, useBlockProps } from "@wordpress/block-editor";
 import { __, sprintf } from "@wordpress/i18n";
 import { useEffect, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
 
 import { formatDate } from "@fullcalendar/core";
 import allLocales from "@fullcalendar/core/locales-all";
@@ -390,7 +392,6 @@ export default function Edit({
       meridiem: "short",
     }),
   };
-  const usesMeridiem = /^en/i.test(localeToUse);
   const resolvedLocalTz =
     typeof window !== "undefined"
       ? Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -579,13 +580,28 @@ export default function Edit({
     });
     const withoutZeroMinutes = formatted.replace(/:00\b/, "");
 
-    if (!usesMeridiem) {
+    // Normalize or restore the am/pm suffix for every locale so a bare hour
+    // is never shown (a French "10" is indistinguishable from a count).
+    if (/([ap])\.?m?\.?$/i.test(withoutZeroMinutes)) {
+      return withoutZeroMinutes.replace(/\s?([ap])\.?m?\.?$/i, (match, part) => {
+        return ` ${part.toUpperCase()}M`;
+      });
+    }
+
+    const numeric = withoutZeroMinutes.match(/\d{1,2}/);
+    if (!numeric) {
       return withoutZeroMinutes;
     }
 
-    return withoutZeroMinutes.replace(/\s?([ap])\.?m?$/i, (match, part) => {
-      return ` ${part.toUpperCase()}M`;
-    });
+    const hour24 = parseInt(
+      formatInCalendarTz(date, { hour: "numeric", hour12: false }),
+      10
+    );
+    if (Number.isNaN(hour24)) {
+      return withoutZeroMinutes;
+    }
+
+    return `${withoutZeroMinutes} ${hour24 < 12 ? "AM" : "PM"}`;
   };
 
   const globalDayStart = eventkoi_params?.day_start_time || "00:00";
@@ -664,6 +680,18 @@ export default function Edit({
         }
       >
         <div className="relative">
+          {/* Timezone switcher */}
+          {attributes.showTimezone !== false && (
+            <div className="flex justify-start md:justify-end py-4 text-sm text-foreground">
+              <TimezonePicker
+                timezone={timezone}
+                setTimezone={setTimezone}
+                timeFormat={timeFormat}
+                setTimeFormat={setTimeFormat}
+              />
+            </div>
+          )}
+
           <CalendarToolbar
             calendarApi={calendarApi}
             currentDate={currentDate}
@@ -677,15 +705,6 @@ export default function Edit({
             timeFormat={timeFormat}
           />
 
-          {/* Timezone switcher */}
-          <div className="flex justify-start md:justify-end py-4 text-sm text-foreground">
-            <TimezonePicker
-              timezone={timezone}
-              setTimezone={setTimezone}
-              timeFormat={timeFormat}
-              setTimeFormat={setTimeFormat}
-            />
-          </div>
 
           {/*
             Pre-seed FullCalendar's style root. In WP's iframed block editor,

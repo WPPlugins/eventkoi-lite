@@ -1,3 +1,4 @@
+import { NewTabNote } from "@/components/new-tab-note";
 import { DataTable } from "@/components/data-table";
 import { SortButton } from "@/components/sort-button";
 import { Badge } from "@/components/ui/badge";
@@ -227,8 +228,11 @@ export function EventInstancesTable({
             <div className="group flex items-center gap-2 text-foreground">
               {/* Title link */}
               <a
-                href="#"
+                href={`#/events/${eventId}/instances/edit/${ts}`}
                 onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+                    return;
+                  }
                   e.preventDefault();
                   navigate(`/events/${eventId}/instances/edit/${ts}`);
                 }}
@@ -257,7 +261,7 @@ export function EventInstancesTable({
                   title={__("View instance", "eventkoi-lite")}
                 >
                   <Link2 className="w-full h-full" />
-                </a>
+                <NewTabNote /></a>
               )}
             </div>
           );

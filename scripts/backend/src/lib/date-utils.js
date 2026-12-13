@@ -1,5 +1,6 @@
 import { getSettings } from "@/hooks/SettingsContext";
 import { DateTime } from "luxon";
+import { toLocaleTag } from "./locale-tag";
 
 const monthMap = {
   january: 1,
@@ -152,7 +153,7 @@ export function buildTimelineFromApi(event, wpTz) {
     if (!loc) {
       return "en";
     }
-    return loc.replace("_", "-");
+    return toLocaleTag(loc);
   };
 
   // Detect global locale from eventkoi_params.
@@ -385,7 +386,7 @@ export function buildTimeline(event, wpTz, timeFormat = "12") {
     if (!loc) {
       return "en";
     }
-    return loc.replace("_", "-");
+    return toLocaleTag(loc);
   };
 
   // Detect and normalize global locale from eventkoi_params.
@@ -684,7 +685,7 @@ export function formatWPtime(isoString, options = {}) {
 
   const params = typeof eventkoi_params !== "undefined" ? eventkoi_params : {};
   const settings = options.settings || getSettings?.() || params.settings || {};
-  const wpLocale = (settings.locale || params.locale || "en").replace("_", "-");
+  const wpLocale = toLocaleTag(settings.locale || params.locale);
   const tz = options.timezone || params.timezone_string || "UTC";
   const fmtType = options.format || "date-time";
 
@@ -757,7 +758,7 @@ export function formatShortDate(isoString, options = {}) {
   const params =
     typeof eventkoi_params !== "undefined" ? eventkoi_params : {};
   const settings = options.settings || getSettings?.() || params.settings || {};
-  const wpLocale = (settings.locale || params.locale || "en").replace("_", "-");
+  const wpLocale = toLocaleTag(settings.locale || params.locale);
   const tz = options.timezone || params.timezone_string || "UTC";
   const dateFormat = wpToLuxonFormat(
     settings.date_format || params.date_format || "F j, Y"
@@ -1146,7 +1147,7 @@ export function formatWallTimeRange(start, end, timezone = "UTC") {
   const settings = getSettings?.() || params.settings || {};
   const formatParams = { ...params, ...settings };
   const safeZone = normalizeTimeZone(timezone);
-  const locale = (formatParams.locale || params.locale || "en").replace("_", "-");
+  const locale = toLocaleTag(formatParams.locale || params.locale);
   const timePreference = formatParams.time_format || "12";
   const wpDateFormat = formatParams.date_format || "F j, Y";
   const wpTimeFormat =
@@ -1217,13 +1218,6 @@ export function safeNormalizeTimeZone(tz) {
 export function getInitialDate(attributes) {
   const now = DateTime.utc();
 
-  // Week view always lands on the week containing today, regardless of
-  // default month/year — matches the frontend so editor preview mirrors
-  // what visitors actually see.
-  if (attributes?.timeframe === "week") {
-    return now.toISODate();
-  }
-
   let year = now.year;
   let month = now.month;
 
@@ -1238,6 +1232,17 @@ export function getInitialDate(attributes) {
   // Parse month
   if (attributes?.default_month && attributes.default_month !== "") {
     month = monthMap[attributes.default_month.toLowerCase()] ?? now.month;
+  }
+
+  // Week view: open on this week when the defaults point at the current
+  // month, otherwise on the week holding the 1st of the chosen month. Matches
+  // the frontend (date-utils.getInitialCalendarDate) so the editor preview
+  // reflects what visitors actually see.
+  if (attributes?.timeframe === "week") {
+    if (year === now.year && month === now.month) {
+      return now.toISODate();
+    }
+    return DateTime.utc(year, month, 1).toISODate();
   }
 
   // Always return explicit first-of-month in UTC

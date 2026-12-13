@@ -27,6 +27,14 @@ class TEC_Importer
 {
 
     /**
+     * EventKoi event being built by the import in progress, 0 when none.
+     * Lets a failure remove the half-built copy.
+     *
+     * @var int
+     */
+    private static $importing_event_id = 0;
+
+    /**
      * Constructor — registers REST routes.
      */
     public function __construct()
@@ -92,7 +100,10 @@ class TEC_Importer
 
         $already_imported = self::get_imported_source_ids();
         $total_events     = self::count_posts('tribe_events');
-        $events_count     = $total_events - count($already_imported);
+        // Count the actual unimported TEC posts instead of subtracting marker
+        // counts from the total: stale markers (deleted TEC events, re-imports)
+        // would otherwise drive the count to zero and block real imports.
+        $events_count = self::count_unimported_events($already_imported);
         $venues_count     = self::count_posts('tribe_venue');
         $organizers_count = self::count_posts('tribe_organizer');
         $categories       = get_terms(
@@ -128,6 +139,7 @@ class TEC_Importer
             'categories'       => $categories_list,
             'preview'          => $preview_events,
             'has_recurring'    => self::has_recurring_events(),
+            'currency_mismatch' => self::currency_mismatch(),
             )
         );
     }
@@ -148,6 +160,15 @@ class TEC_Importer
             return new WP_Error('tec_not_active', __('The Events Calendar plugin is not active.', 'eventkoi-lite'), array( 'status' => 400 ));
         }
 
+        // A large site imports in several requests: each one takes the next
+        // `batch` events that are not imported yet and reports how many are
+        // left, so no single request has to outlast the server's time limit.
+        // `exclude` holds the events that already failed in this run.
+        $batch          = ! empty($data['batch']) ? min(100, absint($data['batch'])) : 0;
+        $exclude        = ! empty($data['exclude']) && is_array($data['exclude']) ? array_map('absint', $data['exclude']) : array();
+        $remaining      = 0;
+        $already_copied = 0;
+
         // If no specific IDs, import all events directly via SQL to bypass TEC date filters.
         if (empty($event_ids) ) {
             global $wpdb;
@@ -156,9 +177,18 @@ class TEC_Importer
             $event_ids = $wpdb->get_col(
                 "SELECT ID FROM {$wpdb->posts}
 				 WHERE post_type = 'tribe_events'
-				 AND post_status IN ('publish','draft','pending','future','private')"
+				 AND post_status IN ('publish','draft','pending','future','private')
+				 ORDER BY ID ASC"
             );
             $event_ids = array_map('absint', $event_ids);
+
+            if ($batch > 0 ) {
+                $copied         = self::get_imported_source_ids();
+                $already_copied = count(array_intersect($event_ids, $copied));
+                $pending        = array_values(array_diff($event_ids, $copied, $exclude));
+                $event_ids      = array_slice($pending, 0, $batch);
+                $remaining      = count($pending) - count($event_ids);
+            }
         }
 
         $results  = array();
@@ -167,7 +197,26 @@ class TEC_Importer
         $errors   = 0;
 
         foreach ( $event_ids as $tec_id ) {
-            $result = self::import_single_event($tec_id, $import_images);
+            self::$importing_event_id = 0;
+
+            try {
+                $result = self::import_single_event($tec_id, $import_images);
+            } catch ( \Throwable $error ) {
+                // One broken event must not stop the others, or leave a
+                // half-built copy that a second run would duplicate.
+                self::discard_partial_event(self::$importing_event_id);
+
+                $result = new WP_Error(
+                    'import_failed',
+                    sprintf(
+                        /* translators: %s: technical error message. */
+                        __('This event could not be imported and was left out: %s', 'eventkoi-lite'),
+                        $error->getMessage()
+                    )
+                );
+            }
+
+            self::$importing_event_id = 0;
 
             if (is_wp_error($result) ) {
                 ++$errors;
@@ -180,13 +229,20 @@ class TEC_Importer
                 ++$skipped;
             } else {
                 ++$imported;
-                $results[] = array(
+                $row = array(
                 'tec_id'        => $tec_id,
                 'success'       => true,
                 'event_id'      => $result['event_id'],
                 'title'         => $result['title'],
                 'was_recurring' => ! empty($result['was_recurring']),
                 );
+                if (isset($result['tickets_imported']) ) {
+                    $row['tickets_imported'] = $result['tickets_imported'];
+                }
+                if (! empty($result['tickets_notes']) ) {
+                    $row['tickets_notes'] = $result['tickets_notes'];
+                }
+                $results[] = $row;
             }
         }
 
@@ -204,17 +260,53 @@ class TEC_Importer
             }
         }
 
+        // In a batched run the already-imported events are never visited, so
+        // they are counted up front instead.
+        if ($batch > 0 ) {
+            $skipped += $already_copied;
+        }
+
+        $notice = '';
+        if ($skipped > 0) {
+            $notice = __('Already-imported events are skipped and never updated. To re-import one after changing it in The Events Calendar, delete its EventKoi copy first.', 'eventkoi-lite');
+        }
+
         return rest_ensure_response(
             array(
             'imported'          => $imported,
             'skipped'           => $skipped,
+            'notice'            => $notice,
             'errors'            => $errors,
             'results'           => $results,
             'non_default_count'   => count($non_default_ids),
             'non_default_ids'     => $non_default_ids,
             'recurring_flattened' => $recurring_flattened,
+            'remaining'           => $remaining,
             )
         );
+    }
+
+    /**
+     * Remove an event the import started but could not finish, with the
+     * ticket types already written for it.
+     *
+     * @param  int $event_id EventKoi event post ID.
+     * @return void
+     */
+    private static function discard_partial_event( $event_id )
+    {
+        global $wpdb;
+
+        $event_id = absint($event_id);
+
+        if (! $event_id || 'eventkoi_event' !== get_post_type($event_id) ) {
+            return;
+        }
+
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
+        $wpdb->delete($wpdb->prefix . 'eventkoi_tickets', array( 'event_id' => $event_id ), array( '%d' ));
+
+        wp_delete_post($event_id, true);
     }
 
     /**
@@ -330,18 +422,43 @@ class TEC_Importer
             return new WP_Error('no_start_date', __('Event has no start date.', 'eventkoi-lite'));
         }
 
+        // All-day events use an inclusive last day. Some sources store the end as
+        // the exclusive midnight of the following day (e.g. Nov 10 -> Nov 11 saved
+        // as "2026-11-11 00:00:00"), which would drop the final date of the range.
+        // Pin the end to the end of its own date so the full span is preserved.
+        if ($all_day && ! empty($end_date) ) {
+            $end_date = substr((string) $end_date, 0, 10) . ' 23:59:59';
+        }
+
         // Convert TEC dates (stored in local timezone) to ISO format.
         $start_iso = self::to_iso_date($start_date, $timezone);
         $end_iso   = ! empty($end_date) ? self::to_iso_date($end_date, $timezone) : '';
 
-        // Build event_days array for standard events.
-        $event_days = array(
-        array(
-        'start_date' => $start_iso,
-        'end_date'   => $end_iso,
-        'all_day'    => $all_day,
-        ),
-        );
+        // Multi-day spans are "continuous" (the range lives in start/end meta with no
+        // per-day rows); single-day events are "selected" with one event_days row. This
+        // mirrors create_event() in the URL importer so the two import paths agree.
+        $is_multi_day  = self::spans_multiple_days($start_date, $end_date);
+        $standard_type = $is_multi_day ? 'continuous' : 'selected';
+
+        $event_days = array();
+        if (! $is_multi_day ) {
+            $event_days[] = array(
+            'start_date' => $start_iso,
+            'end_date'   => '' !== $end_iso ? $end_iso : $start_iso,
+            'all_day'    => $all_day,
+            );
+        } elseif ($all_day ) {
+            // Multi-day all-day events render as a continuous date range. Keep a
+            // single all-day event_days row (carrying the all_day flag) alongside the
+            // continuous type so the editor shows the all-day toggle and the full
+            // start/end span. Forcing "selected" here collapsed the range to a single
+            // day in the editor (the end date disappeared).
+            $event_days[] = array(
+            'start_date' => $start_iso,
+            'end_date'   => '' !== $end_iso ? $end_iso : $start_iso,
+            'all_day'    => true,
+            );
+        }
 
         // Location from venue. Map TEC _EventShowMap into the per-location embed flag.
         $show_map  = '1' === get_post_meta($tec_id, '_EventShowMap', true);
@@ -384,14 +501,27 @@ class TEC_Importer
             return $new_post_id;
         }
 
-        // Try to map TEC cost to a real EventKoi ticket. If we create one, the cost line is
-        // omitted from the description tail (the ticket card carries the price).
+        self::$importing_event_id = (int) $new_post_id;
+
+        // Real Event Tickets (RSVP / Tickets Commerce) take precedence over TEC's
+        // free-text cost field: each ticket type is imported with its capacity,
+        // sold count, and sale window. The cost-derived ticket stays as fallback.
+        $et_tickets = self::import_event_tickets($tec_id, $new_post_id);
+
         $cost_raw        = get_post_meta($tec_id, '_EventCost', true);
         $currency_symbol = get_post_meta($tec_id, '_EventCurrencySymbol', true);
         $currency_pos    = get_post_meta($tec_id, '_EventCurrencyPosition', true);
         $currency_code   = get_post_meta($tec_id, '_EventCurrencyCode', true);
-        $ticket_id       = self::maybe_create_ticket_from_cost($new_post_id, $cost_raw, $currency_symbol, $currency_code);
-        $attendance_mode = $ticket_id ? 'tickets' : 'none';
+
+        $ticket_id = 0;
+        if (! $et_tickets['found'] ) {
+            $ticket_id = self::maybe_create_ticket_from_cost($new_post_id, $cost_raw, $currency_symbol, $currency_code);
+        }
+
+        $attendance_mode = ( $ticket_id || $et_tickets['imported'] > 0 ) ? 'tickets' : 'none';
+        if ('rsvp' === $et_tickets['attendance_mode'] ) {
+            $attendance_mode = 'rsvp';
+        }
 
         // Build description: run TEC body through wpautop to preserve paragraphs, then append
         // website/organizer/cost in their own paragraph blocks.
@@ -419,7 +549,7 @@ class TEC_Importer
         }
 
         // Surface cost only when we couldn't map it to a real ticket (free / non-numeric).
-        if (! $ticket_id && '' !== (string) $cost_raw ) {
+        if (! $ticket_id && ! $et_tickets['found'] && '' !== (string) $cost_raw ) {
             $cost_display = self::format_cost_display($cost_raw, $currency_symbol, $currency_pos);
             $tail[]       = '<p><strong>' . esc_html__('Cost', 'eventkoi-lite') . ':</strong> ' . esc_html($cost_display) . '</p>';
         }
@@ -436,7 +566,7 @@ class TEC_Importer
         update_post_meta($new_post_id, 'event_days', $event_days);
         update_post_meta($new_post_id, 'locations', $locations);
         update_post_meta($new_post_id, 'type', $event_type);
-        update_post_meta($new_post_id, 'standard_type', 'selected');
+        update_post_meta($new_post_id, 'standard_type', $standard_type);
         update_post_meta($new_post_id, 'embed_gmap', $show_map);
 
         // Mirror first virtual URL into legacy top-level meta so EK's get_virtual_url() picks it up.
@@ -450,8 +580,20 @@ class TEC_Importer
         update_post_meta($new_post_id, 'virtual_url', $virtual_url_legacy);
         update_post_meta($new_post_id, 'recurrence_rules', $recurrence_rules);
         update_post_meta($new_post_id, 'attendance_mode', $attendance_mode);
-        update_post_meta($new_post_id, 'tickets_enabled', (bool) $ticket_id);
+        update_post_meta($new_post_id, 'tickets_enabled', 'tickets' === $attendance_mode);
         update_post_meta($new_post_id, 'timezone_display', self::tec_shows_timezone());
+
+        if ('rsvp' === $attendance_mode ) {
+            update_post_meta($new_post_id, 'rsvp_enabled', true);
+            if ($et_tickets['rsvp_capacity'] > 0 ) {
+                update_post_meta($new_post_id, 'rsvp_capacity', $et_tickets['rsvp_capacity']);
+            }
+        }
+
+        // Shared (capped/global) Event Tickets stock maps to the per-event total cap.
+        if ($et_tickets['event_capacity'] > 0 ) {
+            update_post_meta($new_post_id, 'tickets_event_capacity', $et_tickets['event_capacity']);
+        }
 
         if (! empty($end_iso) ) {
             update_post_meta($new_post_id, 'end_date', $end_iso);
@@ -506,11 +648,20 @@ class TEC_Importer
         // Store reference to original TEC event for dedup.
         update_post_meta($new_post_id, '_tec_import_source_id', $tec_id);
 
-        return array(
+        $return = array(
         'event_id'        => $new_post_id,
         'title'           => $title,
         'was_recurring'   => $was_recurring,
         );
+
+        if ($et_tickets['found'] ) {
+            $return['tickets_imported'] = $et_tickets['imported'];
+            if (! empty($et_tickets['skipped']) ) {
+                $return['tickets_notes'] = $et_tickets['skipped'];
+            }
+        }
+
+        return $return;
     }
 
     /**
@@ -797,6 +948,311 @@ class TEC_Importer
     }
 
     /**
+     * Import Event Tickets ticket types (RSVP and Tickets Commerce) for a TEC event.
+     *
+     * Each type becomes an eventkoi_tickets row with its price, capacity, sold
+     * count, and sale window. RSVP-only events map to EventKoi's RSVP mode with
+     * the combined capacity; events with paid tickets map to tickets mode, where
+     * RSVP types become free ticket types so their spots stay bookable. Attendees
+     * and WooCommerce (Event Tickets Plus) tickets are counted, not imported.
+     *
+     * @param  int $tec_id      TEC event post ID.
+     * @param  int $new_post_id Imported EventKoi event post ID.
+     * @return array found / attendance_mode / imported / skipped / rsvp_capacity / event_capacity.
+     */
+    private static function import_event_tickets( $tec_id, $new_post_id )
+    {
+        $summary = array(
+        'found'           => false,
+        'attendance_mode' => '',
+        'imported'        => 0,
+        'skipped'         => array(),
+        'rsvp_capacity'   => 0,
+        'event_capacity'  => 0,
+        );
+
+        if (! function_exists('eventkoi_is_tickets_feature_enabled') || ! eventkoi_is_tickets_feature_enabled() ) {
+            return $summary;
+        }
+
+        $rsvp_tickets = self::get_et_ticket_posts('tribe_rsvp_tickets', '_tribe_rsvp_for_event', $tec_id);
+        $paid_tickets = self::get_et_ticket_posts('tec_tc_ticket', '_tec_tickets_commerce_event', $tec_id);
+        $woo_count    = count(self::get_et_ticket_posts('product', '_tribe_wooticket_for_event', $tec_id));
+
+        if ($woo_count > 0 ) {
+            $summary['skipped'][] = sprintf(
+                /* translators: %d: number of WooCommerce tickets. */
+                _n('%d WooCommerce ticket (Event Tickets Plus) was not imported.', '%d WooCommerce tickets (Event Tickets Plus) were not imported.', $woo_count, 'eventkoi-lite'),
+                $woo_count
+            );
+        }
+
+        if (empty($rsvp_tickets) && empty($paid_tickets) ) {
+            return $summary;
+        }
+
+        $summary['found'] = true;
+
+        $attendee_count = self::count_et_attendees($tec_id);
+        if ($attendee_count > 0 ) {
+            $summary['skipped'][] = sprintf(
+                /* translators: %d: number of attendees. */
+                _n('%d attendee record was not imported.', '%d attendee records were not imported.', $attendee_count, 'eventkoi-lite'),
+                $attendee_count
+            );
+        }
+
+        // RSVP-only events use EventKoi's native RSVP mode; no ticket rows needed.
+        if (empty($paid_tickets) ) {
+            $summary['attendance_mode'] = 'rsvp';
+            foreach ( $rsvp_tickets as $rsvp_ticket ) {
+                $summary['rsvp_capacity'] += max(0, (int) get_post_meta($rsvp_ticket->ID, '_tribe_ticket_capacity', true));
+            }
+            return $summary;
+        }
+
+        $summary['attendance_mode'] = 'tickets';
+
+        // Tickets Commerce charges one site-wide currency. When it differs from the
+        // EventKoi checkout currency, paid types are skipped so nothing is charged
+        // under a mislabeled price (same rule as the cost-derived ticket).
+        $checkout_currency = self::get_checkout_currency();
+        $currency_ok       = self::et_currency_code() === $checkout_currency;
+        $unpriced_paid     = 0;
+        $sold_total        = 0;
+        $sort_order        = 0;
+
+        foreach ( array_merge($paid_tickets, $rsvp_tickets) as $et_ticket ) {
+            $price = (float) get_post_meta($et_ticket->ID, '_price', true);
+
+            // The type still imports so its name and capacity survive; only the
+            // price is dropped, since charging it in another currency would be a
+            // mislabeled amount.
+            if ($price > 0 && ! $currency_ok ) {
+                $price = 0;
+                ++$unpriced_paid;
+            }
+
+            $sold = max(0, (int) get_post_meta($et_ticket->ID, 'total_sales', true));
+
+            if (self::insert_imported_ticket($new_post_id, $et_ticket, $price, $checkout_currency, $sold, $sort_order) ) {
+                ++$summary['imported'];
+                ++$sort_order;
+                $sold_total += $sold;
+            }
+        }
+
+        if ($unpriced_paid > 0 ) {
+            $summary['skipped'][] = sprintf(
+                /* translators: 1: number of paid tickets, 2: TEC currency code, 3: checkout currency code. */
+                _n('%1$d paid ticket was imported without pricing because Event Tickets charges %2$s while your checkout currency is %3$s.', '%1$d paid tickets were imported without pricing because Event Tickets charges %2$s while your checkout currency is %3$s.', $unpriced_paid, 'eventkoi-lite'),
+                $unpriced_paid,
+                self::et_currency_code(),
+                $checkout_currency
+            );
+        }
+
+        if ($sold_total > 0 ) {
+            $summary['skipped'][] = sprintf(
+                /* translators: %d: number of previously sold tickets. */
+                _n('%d previously sold ticket was deducted from the imported capacity.', '%d previously sold tickets were deducted from the imported capacity.', $sold_total, 'eventkoi-lite'),
+                $sold_total
+            );
+        }
+
+        // Shared (capped/global) stock maps to EventKoi's per-event total capacity,
+        // minus the seats already sold (per-type capacities are reduced the same way).
+        $use_global = (string) get_post_meta($tec_id, '_tribe_ticket_use_global_stock', true);
+        if (in_array($use_global, array( '1', 'yes', 'true' ), true) ) {
+            $stock_level               = max(0, (int) get_post_meta($tec_id, '_tribe_ticket_global_stock_level', true));
+            $summary['event_capacity'] = max($stock_level - $sold_total, 0);
+        }
+
+        return $summary;
+    }
+
+    /**
+     * Fetch Event Tickets ticket posts linked to a TEC event.
+     *
+     * @param  string $post_type Ticket post type.
+     * @param  string $meta_key  Event-relation meta key.
+     * @param  int    $tec_id    TEC event post ID.
+     * @return \WP_Post[]
+     */
+    private static function get_et_ticket_posts( $post_type, $meta_key, $tec_id )
+    {
+        $posts = get_posts(
+            array(
+            'post_type'      => $post_type,
+            'post_status'    => 'any',
+            'posts_per_page' => -1,
+            'orderby'        => array(
+            'menu_order' => 'ASC',
+            'ID'         => 'ASC',
+            ),
+            'meta_key'       => $meta_key, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
+            'meta_value'     => $tec_id, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value
+            )
+        );
+
+        return is_array($posts) ? $posts : array();
+    }
+
+    /**
+     * Count Event Tickets attendee records for a TEC event (RSVP + Tickets Commerce).
+     *
+     * @param  int $tec_id TEC event post ID.
+     * @return int
+     */
+    private static function count_et_attendees( $tec_id )
+    {
+        $count = 0;
+
+        $attendee_types = array(
+        'tribe_rsvp_attendees' => '_tribe_rsvp_event',
+        'tec_tc_attendee'      => '_tec_tickets_commerce_event',
+        );
+
+        foreach ( $attendee_types as $post_type => $meta_key ) {
+            $ids = get_posts(
+                array(
+                'post_type'      => $post_type,
+                'post_status'    => 'any',
+                'posts_per_page' => -1,
+                'fields'         => 'ids',
+                'meta_key'       => $meta_key, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
+                'meta_value'     => $tec_id, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value
+                )
+            );
+
+            $count += is_array($ids) ? count($ids) : 0;
+        }
+
+        return $count;
+    }
+
+    /**
+     * The currency Tickets Commerce charges in (a site-wide option).
+     *
+     * @return string Three-letter ISO code.
+     */
+    /**
+     * Currency details when Event Tickets charges a different currency than
+     * the EventKoi checkout, null when they match or tickets are absent.
+     *
+     * @return array|null
+     */
+    private static function currency_mismatch()
+    {
+        if (! function_exists('tribe_get_option') ) {
+            return null;
+        }
+
+        $tec      = self::et_currency_code();
+        $checkout = self::get_checkout_currency();
+
+        return $tec === $checkout ? null : array(
+            'tec'      => $tec,
+            'eventkoi' => $checkout,
+        );
+    }
+
+    private static function et_currency_code()
+    {
+        $code = function_exists('tribe_get_option') ? (string) tribe_get_option('tickets-commerce-currency-code', 'USD') : 'USD';
+        $code = strtoupper(sanitize_text_field($code));
+
+        return preg_match('/^[A-Z]{3}$/', $code) ? $code : 'USD';
+    }
+
+    /**
+     * Insert one imported Event Tickets type as an eventkoi_tickets row.
+     *
+     * Previously sold seats are deducted from the imported capacity instead of
+     * being stored as a sold count: attendees are not imported, so a sold count
+     * without matching orders would be ignored by instance-scoped availability.
+     *
+     * @param  int      $event_id   EventKoi event post ID.
+     * @param  \WP_Post $et_ticket  Event Tickets ticket post.
+     * @param  float    $price      Ticket price.
+     * @param  string   $currency   Three-letter ISO currency code.
+     * @param  int      $sold       Seats already sold in Event Tickets.
+     * @param  int      $sort_order Row sort order.
+     * @return bool Whether the row was inserted.
+     */
+    private static function insert_imported_ticket( $event_id, $et_ticket, $price, $currency, $sold, $sort_order )
+    {
+        global $wpdb;
+
+        $capacity = get_post_meta($et_ticket->ID, '_tribe_ticket_capacity', true);
+        $capacity = ( '' === (string) $capacity || (int) $capacity < 0 ) ? null : (int) $capacity;
+
+        $data = array(
+        'event_id'    => (int) $event_id,
+        'name'        => sanitize_text_field($et_ticket->post_title),
+        'description' => sanitize_textarea_field($et_ticket->post_excerpt),
+        'price'       => $price,
+        'currency'    => $currency,
+        'status'      => 'active',
+        'sort_order'  => (int) $sort_order,
+        );
+
+        $formats = array( '%d', '%s', '%s', '%f', '%s', '%s', '%d' );
+
+        if (null !== $capacity ) {
+            $data['quantity_available'] = max($capacity - $sold, 0);
+            $formats[]                  = '%d';
+        }
+
+        $sale_start = self::et_ticket_datetime($et_ticket->ID, '_ticket_start_date', '_ticket_start_time');
+        if (null !== $sale_start ) {
+            $data['sale_start'] = $sale_start;
+            $formats[]          = '%s';
+        }
+
+        $sale_end = self::et_ticket_datetime($et_ticket->ID, '_ticket_end_date', '_ticket_end_time');
+        if (null !== $sale_end ) {
+            $data['sale_end'] = $sale_end;
+            $formats[]        = '%s';
+        }
+
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
+        return (bool) $wpdb->insert($wpdb->prefix . 'eventkoi_tickets', $data, $formats);
+    }
+
+    /**
+     * Read an Event Tickets sale-window boundary as a UTC MySQL datetime.
+     *
+     * Tickets Commerce stores the date and time in separate meta; RSVP stores a
+     * full datetime in the date meta. Values are wall-clock in the site timezone.
+     *
+     * @param  int    $ticket_id Ticket post ID.
+     * @param  string $date_key  Date meta key.
+     * @param  string $time_key  Time meta key.
+     * @return string|null UTC Y-m-d H:i:s, or null when unset/unparseable.
+     */
+    private static function et_ticket_datetime( $ticket_id, $date_key, $time_key )
+    {
+        $date = trim((string) get_post_meta($ticket_id, $date_key, true));
+        if ('' === $date ) {
+            return null;
+        }
+
+        $time = trim((string) get_post_meta($ticket_id, $time_key, true));
+        if ('' !== $time && false === strpos($date, ':') ) {
+            $date .= ' ' . $time;
+        }
+
+        try {
+            $dt = new \DateTime($date, wp_timezone());
+            $dt->setTimezone(new \DateTimeZone('UTC'));
+            return $dt->format('Y-m-d H:i:s');
+        } catch ( \Exception $e ) {
+            return null;
+        }
+    }
+
+    /**
      * Map TEC categories to EventKoi calendars (event_cal taxonomy).
      *
      * Creates matching calendar terms if they don't exist.
@@ -1048,6 +1504,37 @@ class TEC_Importer
     }
 
     /**
+     * Whether a TEC date range spans more than one calendar day.
+     *
+     * Compares the raw TEC wall-clock dates (both in the source timezone) so the
+     * day boundary is the local one, not UTC. TEC stores an inclusive end
+     * (23:59:59); the midnight guard also tolerates an exclusive end if present.
+     *
+     * @param  string $start_date Raw TEC _EventStartDate.
+     * @param  string $end_date   Raw TEC _EventEndDate.
+     * @return bool
+     */
+    private static function spans_multiple_days( $start_date, $end_date )
+    {
+        if (empty($start_date) || empty($end_date) ) {
+            return false;
+        }
+
+        try {
+            $start = new \DateTime($start_date);
+            $end   = new \DateTime($end_date);
+
+            if ($end > $start && '00:00:00' === $end->format('H:i:s') ) {
+                $end->modify('-1 second');
+            }
+
+            return $start->format('Y-m-d') !== $end->format('Y-m-d');
+        } catch ( \Exception $e ) {
+            return false;
+        }
+    }
+
+    /**
      * Count published posts of a given type.
      *
      * @param  string $post_type Post type slug.
@@ -1146,12 +1633,41 @@ class TEC_Importer
     {
         global $wpdb;
 
+        // Distinct, and only from live EventKoi copies: a trashed copy does not
+        // block re-import in import_single_event, so it must not count here either.
      // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
         $ids = $wpdb->get_col(
-            "SELECT meta_value FROM {$wpdb->postmeta}
-			 WHERE meta_key = '_tec_import_source_id'"
+            "SELECT DISTINCT pm.meta_value FROM {$wpdb->postmeta} pm
+			 INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id
+			 WHERE pm.meta_key = '_tec_import_source_id'
+			 AND p.post_status != 'trash'"
         );
 
         return array_map('intval', $ids);
+    }
+
+    /**
+     * Count TEC events that have not been imported yet.
+     *
+     * @param array $imported_ids TEC post IDs already imported.
+     * @return int
+     */
+    private static function count_unimported_events($imported_ids)
+    {
+        global $wpdb;
+
+        $sql = "SELECT COUNT(*) FROM {$wpdb->posts}
+			 WHERE post_type = 'tribe_events'
+			 AND post_status IN ('publish','draft','pending','future','private')";
+
+        $imported_ids = array_values(array_filter(array_map('absint', (array) $imported_ids)));
+        if (! empty($imported_ids)) {
+            $placeholders = implode(',', array_fill(0, count($imported_ids), '%d'));
+            // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+            $sql = $wpdb->prepare($sql . " AND ID NOT IN ($placeholders)", $imported_ids);
+        }
+
+     // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
+        return (int) $wpdb->get_var($sql);
     }
 }

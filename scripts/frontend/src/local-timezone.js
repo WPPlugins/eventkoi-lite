@@ -4,6 +4,7 @@ import {
   normalizeTimeZone,
   wpToLuxonFormat,
 } from "@/lib/date-utils";
+import { toLocaleTag } from "@/lib/locale-tag";
 
 const shouldAutoDetect =
   typeof window !== "undefined" &&
@@ -27,7 +28,7 @@ const wpTimeFormat = wpToLuxonFormat(wpTimeFormatRaw);
 
 const localeToUse =
   typeof window !== "undefined" && window.eventkoi_params?.locale
-    ? window.eventkoi_params.locale.replace("_", "-")
+    ? toLocaleTag(window.eventkoi_params.locale)
     : "en";
 
 function applyMeridiemCasing(value) {
@@ -42,9 +43,27 @@ function applyMeridiemCasing(value) {
   return value;
 }
 
+function getPageEventZone() {
+  // A single event page carries its own timezone (which may be a per-event
+  // override) on the label and datetime nodes. Prefer it over the site
+  // timezone so overridden events display in their own zone by default.
+  if (typeof document === "undefined") {
+    return null;
+  }
+
+  const node =
+    document.querySelector(".ek-timezone[data-source-tz]") ||
+    document.querySelector(".ek-datetime[data-tz]");
+
+  return (
+    node?.getAttribute("data-source-tz") || node?.getAttribute("data-tz") || null
+  );
+}
+
 function getSourceZone(tz) {
   return (
     tz ||
+    getPageEventZone() ||
     window.eventkoi_params?.timezone_string ||
     window.eventkoi_params?.timezone_override ||
     window.eventkoi_params?.timezone ||
@@ -120,6 +139,25 @@ function parseWithZone(iso, tz) {
   return dt.isValid ? dt : DateTime.fromISO(iso);
 }
 
+// Older Safari rejects offset zones such as "-08:00", which left all-day
+// dates blank. Luxon's own fixed-offset form ("UTC-8") needs no browser
+// support, so it is used only when the browser refuses the zone.
+function toLuxonZone(tz) {
+  if (!tz || DateTime.now().setZone(tz).isValid) {
+    return tz;
+  }
+
+  const match = String(tz)
+    .trim()
+    .match(/^(?:UTC)?([+-])(\d{1,2})(?::?(\d{2}))?$/i);
+  if (!match) {
+    return tz;
+  }
+
+  const minutes = match[3] && match[3] !== "00" ? `:${match[3]}` : "";
+  return `UTC${match[1]}${Number(match[2])}${minutes}`;
+}
+
 function parseAllDayDate(date, tz) {
   if (!date) return null;
   const dt = DateTime.fromISO(date, { zone: tz || "UTC" }).setLocale(localeToUse);
@@ -141,7 +179,7 @@ function formatRange(
   if (!start?.isValid) return null;
 
   if (isAllDay) {
-    const allDayZone = getSourceZone(allDayTz || sourceZone);
+    const allDayZone = toLuxonZone(getSourceZone(allDayTz || sourceZone));
     const startLocal =
       parseAllDayDate(allDayStartDate, allDayZone) ||
       start.setZone(allDayZone).setLocale(localeToUse);
@@ -198,6 +236,28 @@ function formatRange(
     }
   }
   return output;
+}
+
+// A multi-day event shown as its dates, then its start and end time.
+function formatDailyRange(startISO, endISO, tz) {
+  const localZone = getDisplayZone();
+  const sourceZone = getSourceZone(tz);
+  const start = parseWithZone(startISO, sourceZone);
+  const end = parseWithZone(endISO, sourceZone);
+  if (!start?.isValid || !end?.isValid) return null;
+
+  const startLocal = start.setZone(localZone).setLocale(localeToUse);
+  const endLocal = end.setZone(localZone).setLocale(localeToUse);
+  if (startLocal.toISODate() === endLocal.toISODate()) return null;
+
+  const timeFmt = wpTimeFormat || (is24h ? "HH:mm" : "h:mm a");
+  const startTime = applyMeridiemCasing(startLocal.toFormat(timeFmt));
+  const endTime = applyMeridiemCasing(endLocal.toFormat(timeFmt));
+  const times = startTime === endTime ? startTime : `${startTime} — ${endTime}`;
+
+  return `${startLocal.toFormat(dateFmt)} — ${endLocal.toFormat(
+    dateFmt
+  )}, ${times}`;
 }
 
 function rewriteEventDates() {
@@ -260,6 +320,16 @@ function rewriteEventDates() {
     }
 
     if (!startISO) return;
+    if (node.getAttribute("data-ek-daily") === "1" && endISO && !isAllDay) {
+      const dailyText = formatDailyRange(startISO, endISO, tz);
+      if (dailyText) {
+        node.firstChild
+          ? (node.firstChild.textContent = dailyText)
+          : (node.textContent = dailyText);
+        return;
+      }
+    }
+
     const text = formatRange(
       startISO,
       endISO,

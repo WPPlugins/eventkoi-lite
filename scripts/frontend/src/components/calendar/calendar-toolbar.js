@@ -2,6 +2,7 @@ import { ToolbarDesktop } from "@/components/calendar/toolbar-desktop";
 import { ToolbarMobile } from "@/components/calendar/toolbar-mobile";
 import { __, sprintf } from "@wordpress/i18n";
 import { useEffect, useRef, useState } from "react";
+import { toLocaleTag } from "@/lib/locale-tag";
 
 const MAX_RESULTS = 10;
 
@@ -14,10 +15,12 @@ export function CalendarToolbar({
   setView,
   display,
   setDisplay,
+  visibleViews,
   search,
   setSearch,
   events,
   globalSearch = false,
+  searching = false,
   timezone,
   timeFormat,
   feedUrl,
@@ -37,6 +40,7 @@ export function CalendarToolbar({
           const q = search.toLowerCase();
           return (
             event.title?.toLowerCase().includes(q) ||
+            event.excerpt?.toLowerCase().includes(q) ||
             event.description?.toLowerCase().includes(q) ||
             event.location?.toLowerCase().includes(q)
           );
@@ -57,7 +61,7 @@ export function CalendarToolbar({
       ? currentDate
       : calendarApi?.getDate?.() || new Date();
   const searchScopeMonth = new Intl.DateTimeFormat(
-    (eventkoi_params?.locale || "en").replace("_", "-"),
+    toLocaleTag(window.eventkoi_params?.locale),
     {
       month: "long",
       year: "numeric",
@@ -96,6 +100,7 @@ export function CalendarToolbar({
   })();
 
   const props = {
+    searching,
     calendar,
     calendarApi,
     currentDate,
@@ -104,6 +109,7 @@ export function CalendarToolbar({
     setView,
     display,
     setDisplay,
+    visibleViews,
     isTodayInRange,
     search,
     setSearch,

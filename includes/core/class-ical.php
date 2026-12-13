@@ -213,6 +213,13 @@ class ICal {
 			wp_die( esc_html__( 'Invalid event ID.', 'eventkoi-lite' ), 400 );
 		}
 
+		if (
+			( 'publish' !== get_post_status( $event_id ) || post_password_required( $event_id ) )
+			&& ! current_user_can( 'edit_post', $event_id )
+		) {
+			wp_die( esc_html__( 'Invalid event ID.', 'eventkoi-lite' ), 404 );
+		}
+
 		$event    = new Event( $event_id );
 		$timezone = $this->get_download_timezone( $event );
 
@@ -479,8 +486,41 @@ class ICal {
 			$parts[] = 'BYDAY=' . implode( ',', array_values( array_unique( $byday ) ) );
 		}
 
+		// A bare FREQ=MONTHLY repeats on the day number in DTSTART, so "the
+		// second Friday" was handed to subscribers as "the 12th of every
+		// month". Carry the monthly pattern the same way the event's own
+		// expander does. The weekday is taken from the instant DTSTART already
+		// carries, so the two can never disagree.
+		if ( 'month' === (string) $rule['frequency'] ) {
+			$month_rule = (string) ( $rule['month_day_rule'] ?? '' );
+			$start_ts   = ! empty( $rule['start_date'] ) ? strtotime( (string) $rule['start_date'] ) : false;
+
+			if ( 'weekday-of-month' === $month_rule && false !== $start_ts && empty( $byday ) ) {
+				$weekday_code = $byday_codes[ (int) gmdate( 'w', $start_ts ) ];
+				$position     = (int) ceil( (int) gmdate( 'j', $start_ts ) / 7 );
+
+				// RFC 5545 §3.3.10: an ordinal prefix on BYDAY ("2FR") is the
+				// widest supported way to say "the second Friday".
+				$parts[] = 'BYDAY=' . $position . $weekday_code;
+			} elseif ( 'day-of-month' === $month_rule && ! empty( $rule['month_day_value'] ) ) {
+				$parts[] = 'BYMONTHDAY=' . absint( $rule['month_day_value'] );
+			}
+		}
+
 		if ( ! empty( $rule['months'] ) && is_array( $rule['months'] ) ) {
-			$months = array_values( array_filter( array_map( 'absint', $rule['months'] ) ) );
+			// months is 0 indexed, the way the expander and the calendar both
+			// read it. Passing it through untouched shifted every month back
+			// by one and dropped January entirely, because absint() turned its
+			// 0 into a value array_filter then discarded.
+			$months = array_values(
+				array_map(
+					static function ( $month ) {
+						return (int) $month + 1;
+					},
+					array_filter( $rule['months'], 'is_numeric' )
+				)
+			);
+
 			if ( ! empty( $months ) ) {
 				$parts[] = 'BYMONTH=' . implode( ',', $months );
 			}
@@ -780,6 +820,13 @@ class ICal {
 	 * @return string Location string.
 	 */
 	private function get_location( $event ) {
+		// A password-protected event keeps its location private, like its
+		// description. The feed is shared and cached, so this never depends
+		// on who asked for it.
+		if ( $event::is_password_protected() ) {
+			return '';
+		}
+
 		$locations = $event::get_locations();
 
 		if ( empty( $locations ) || ! is_array( $locations ) ) {

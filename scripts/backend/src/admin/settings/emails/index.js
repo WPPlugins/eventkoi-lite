@@ -1,5 +1,5 @@
 import apiRequest from "@wordpress/api-fetch";
-import { __ } from "@wordpress/i18n";
+import { __, _n, sprintf } from "@wordpress/i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Box } from "@/components/box";
@@ -8,7 +8,18 @@ import { Heading } from "@/components/heading";
 import { Panel } from "@/components/panel";
 import { ProBadge } from "@/components/pro-badge";
 import { Badge } from "@/components/ui/badge";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RichTextEditor } from "@/components/ui/rich-text-editor";
@@ -51,22 +62,27 @@ const TEMPLATE_CONFIG = {
         "<p>Check-in code:<br />[checkin_code]</p>",
         "<p>Schedule ([event_timezone]):<br />[event_datetime]</p>",
         "<p>Location:<br />[event_location]</p>",
-        "<p>[guests_line]</p>",
+        "<p>[additional_guests]</p>",
         "<p>View / manage your RSVP:<br />[event_url]</p>",
         "<p>&mdash;<br />[site_name]</p>",
       ].join("\n"),
     },
     tags: [
-      { tag: "[attendee_name]", description: __("Attendee name", "eventkoi-lite") },
+      { tag: "[attendee_name]", description: __("Attendee full name", "eventkoi-lite") },
       { tag: "[attendee_email]", description: __("Attendee email", "eventkoi-lite") },
       { tag: "[event_name]", description: __("Event name", "eventkoi-lite") },
+      { tag: "[event_title]", description: __("Event name (same as [event_name])", "eventkoi-lite") },
       { tag: "[event_datetime]", description: __("Event schedule in site timezone", "eventkoi-lite") },
+      { tag: "[event_date]", description: __("Event start date", "eventkoi-lite") },
+      { tag: "[event_time]", description: __("Event start time", "eventkoi-lite") },
+      { tag: "[event_datetime_utc]", description: __("Event schedule in UTC", "eventkoi-lite") },
       { tag: "[event_timezone]", description: __("Event timezone label", "eventkoi-lite") },
-      { tag: "[event_location]", description: __("Event location", "eventkoi-lite") },
+      { tag: "[event_location]", description: __("All event locations", "eventkoi-lite") },
       { tag: "[event_url]", description: __("Event URL", "eventkoi-lite") },
       { tag: "[rsvp_status]", description: __("RSVP status", "eventkoi-lite") },
       { tag: "[guest_count]", description: __("Guest count", "eventkoi-lite") },
-      { tag: "[guests_line]", description: __("Guests label line", "eventkoi-lite") },
+      { tag: "[additional_guests]", description: __("Number of additional guests, with their names", "eventkoi-lite") },
+      { tag: "[guest_names]", description: __("Guest names, comma separated", "eventkoi-lite") },
       { tag: "[checkin_code]", description: __("Check-in code", "eventkoi-lite") },
       { tag: "[site_name]", description: __("Site name", "eventkoi-lite") },
     ],
@@ -87,9 +103,10 @@ const TEMPLATE_CONFIG = {
         "<p>Hi [attendee_name],</p>",
         "<p>Thanks for your ticket purchase for [event_name].</p>",
         "<p>Order ID:<br />[order_id]</p>",
-        "[checkin_line]",
-        "<p><strong>Tickets</strong><br />[ticket_lines]</p>",
-        "<p><strong>Ticket Codes</strong><br />[ticket_codes]</p>",
+        "[main_checkin_code]",
+        "<p><strong>Tickets</strong><br />[ticket_details]</p>",
+        `<p><strong>${__("Your tickets", "eventkoi-lite")}</strong></p>`,
+        "[attendee_tickets]",
         "<p>Schedule ([event_timezone]):<br />[event_datetime]</p>",
         "<p>Location:<br />[event_location]</p>",
         "<p>Event page:<br />[event_url]</p>",
@@ -97,20 +114,62 @@ const TEMPLATE_CONFIG = {
       ].join("\n"),
     },
     tags: [
-      { tag: "[attendee_name]", description: __("Customer first name", "eventkoi-lite") },
+      { tag: "[attendee_name]", description: __("Recipient full name", "eventkoi-lite") },
       { tag: "[attendee_email]", description: __("Customer email", "eventkoi-lite") },
       { tag: "[customer_name]", description: __("Customer full name", "eventkoi-lite") },
       { tag: "[order_id]", description: __("Order ID", "eventkoi-lite") },
       { tag: "[order_status]", description: __("Order status", "eventkoi-lite") },
       { tag: "[event_name]", description: __("Event title", "eventkoi-lite") },
+      { tag: "[event_title]", description: __("Event name (same as [event_name])", "eventkoi-lite") },
       { tag: "[event_datetime]", description: __("Event schedule in site timezone", "eventkoi-lite") },
       { tag: "[event_timezone]", description: __("Event timezone label", "eventkoi-lite") },
-      { tag: "[event_location]", description: __("Event location", "eventkoi-lite") },
+      { tag: "[event_location]", description: __("All event locations", "eventkoi-lite") },
       { tag: "[event_url]", description: __("Event URL", "eventkoi-lite") },
       { tag: "[checkin_code]", description: __("Master check-in code", "eventkoi-lite") },
-      { tag: "[checkin_line]", description: __("Preformatted check-in line", "eventkoi-lite") },
-      { tag: "[ticket_lines]", description: __("Purchased ticket lines", "eventkoi-lite") },
+      { tag: "[main_checkin_code]", description: __("Master check-in code with its label", "eventkoi-lite") },
+      { tag: "[ticket_details]", description: __("Purchased tickets, one per line", "eventkoi-lite") },
       { tag: "[ticket_codes]", description: __("Individual ticket codes", "eventkoi-lite") },
+      {
+        tag: "[attendee_tickets]",
+        description: __("One block per ticket with attendee name, email and code", "eventkoi-lite"),
+      },
+      { tag: "[site_name]", description: __("Site name", "eventkoi-lite") },
+    ],
+  },
+  event_reminder: {
+    defaultEnabled: false,
+    label: __("Event reminder email", "eventkoi-lite"),
+    group: "user",
+    prefix: "reminder",
+    enabledLabel: __("Enable event reminder email", "eventkoi-lite"),
+    recipient: __("Attendees with an RSVP or ticket", "eventkoi-lite"),
+    description: __(
+      "Sent to attendees the day before the event starts.",
+      "eventkoi-lite",
+    ),
+    defaults: {
+      subject: __("Reminder: [event_name] is tomorrow", "eventkoi-lite"),
+      template: [
+        "<p>Hi [attendee_name],</p>",
+        "<p>This is a reminder that [event_name] is happening tomorrow.</p>",
+        "<p>Schedule ([event_timezone]):<br />[event_datetime]</p>",
+        "<p>Location:<br />[event_location]</p>",
+        "<p>Event page:<br />[event_url]</p>",
+        "<p>&mdash;<br />[site_name]</p>",
+      ].join("\n"),
+    },
+    tags: [
+      { tag: "[attendee_name]", description: __("Attendee full name", "eventkoi-lite") },
+      { tag: "[attendee_email]", description: __("Attendee email", "eventkoi-lite") },
+      { tag: "[event_name]", description: __("Event title", "eventkoi-lite") },
+      { tag: "[event_title]", description: __("Event name (same as [event_name])", "eventkoi-lite") },
+      { tag: "[event_datetime]", description: __("Event schedule in site timezone", "eventkoi-lite") },
+      { tag: "[event_timezone]", description: __("Event timezone label", "eventkoi-lite") },
+      { tag: "[event_location]", description: __("All event locations", "eventkoi-lite") },
+      {
+        tag: "[event_url]",
+        description: __("Event URL, with the manage link for RSVPs", "eventkoi-lite"),
+      },
       { tag: "[site_name]", description: __("Site name", "eventkoi-lite") },
     ],
   },
@@ -137,11 +196,12 @@ const TEMPLATE_CONFIG = {
       ].join("\n"),
     },
     tags: [
-      { tag: "[attendee_name]", description: __("Customer first name", "eventkoi-lite") },
+      { tag: "[attendee_name]", description: __("Recipient full name", "eventkoi-lite") },
       { tag: "[attendee_email]", description: __("Customer email", "eventkoi-lite") },
       { tag: "[customer_name]", description: __("Customer full name", "eventkoi-lite") },
       { tag: "[order_id]", description: __("Order ID", "eventkoi-lite") },
       { tag: "[event_name]", description: __("Event title", "eventkoi-lite") },
+      { tag: "[event_title]", description: __("Event name (same as [event_name])", "eventkoi-lite") },
       { tag: "[event_datetime]", description: __("Event schedule in site timezone", "eventkoi-lite") },
       { tag: "[event_timezone]", description: __("Event timezone label", "eventkoi-lite") },
       { tag: "[event_url]", description: __("Event URL", "eventkoi-lite") },
@@ -162,7 +222,7 @@ const TEMPLATE_CONFIG = {
       template: [
         "<p>A new RSVP has been submitted.</p>",
         "<p><strong>Attendee:</strong> [attendee_name] ([attendee_email])</p>",
-        "<p>[guests_line]</p>",
+        "<p>[additional_guests]</p>",
         "<p><strong>Event:</strong> [event_name]</p>",
         "<p><strong>Date:</strong> [event_datetime]</p>",
         "<p>&mdash;<br />[site_name]</p>",
@@ -173,7 +233,7 @@ const TEMPLATE_CONFIG = {
       { tag: "[attendee_email]", description: __("Attendee email", "eventkoi-lite") },
       { tag: "[event_name]", description: __("Event name", "eventkoi-lite") },
       { tag: "[event_datetime]", description: __("Event date and time", "eventkoi-lite") },
-      { tag: "[guests_line]", description: __("Guests label line", "eventkoi-lite") },
+      { tag: "[additional_guests]", description: __("Number of additional guests", "eventkoi-lite") },
       { tag: "[site_name]", description: __("Site name", "eventkoi-lite") },
     ],
   },
@@ -190,7 +250,7 @@ const TEMPLATE_CONFIG = {
         "<p>A new ticket order has been placed.</p>",
         "<p><strong>Customer:</strong> [customer_name] ([attendee_email])</p>",
         "<p><strong>Order:</strong> #[order_id]</p>",
-        "<p><strong>Tickets:</strong><br />[ticket_lines]</p>",
+        "<p><strong>Tickets:</strong><br />[ticket_details]</p>",
         "<p><strong>Total:</strong> [order_total]</p>",
         "<p><strong>Event:</strong> [event_name]</p>",
         "<p><strong>Date:</strong> [event_datetime]</p>",
@@ -202,7 +262,7 @@ const TEMPLATE_CONFIG = {
       { tag: "[customer_name]", description: __("Customer full name", "eventkoi-lite") },
       { tag: "[attendee_email]", description: __("Customer email", "eventkoi-lite") },
       { tag: "[order_id]", description: __("Order ID", "eventkoi-lite") },
-      { tag: "[ticket_lines]", description: __("Purchased ticket lines", "eventkoi-lite") },
+      { tag: "[ticket_details]", description: __("Purchased tickets, one per line", "eventkoi-lite") },
       { tag: "[order_total]", description: __("Formatted order total", "eventkoi-lite") },
       { tag: "[event_name]", description: __("Event name", "eventkoi-lite") },
       { tag: "[event_datetime]", description: __("Event date and time", "eventkoi-lite") },
@@ -224,7 +284,74 @@ const getKeys = (prefix) => ({
   enabled: `${prefix}_email_enabled`,
   senderName: `${prefix}_email_sender_name`,
   senderEmail: `${prefix}_email_sender_email`,
+  senderGlobal: `${prefix}_email_sender_global`,
+  recipients: `${prefix}_email_recipients`,
+  cc: `${prefix}_email_cc`,
+  bcc: `${prefix}_email_bcc`,
 });
+
+// Tags that were renamed. The old names still work in sent emails; a saved
+// template shows the current names so it matches the tag list.
+const RENAMED_TAGS = {
+  "[guests_line]": "[additional_guests]",
+  "[ticket_lines]": "[ticket_details]",
+  "[checkin_line]": "[main_checkin_code]",
+};
+
+const withCurrentTagNames = (value) =>
+  Object.entries(RENAMED_TAGS).reduce(
+    (text, [oldTag, newTag]) => text.split(oldTag).join(newTag),
+    String(value || ""),
+  );
+
+const GLOBAL_SENDER_NAME_KEY = "email_sender_global_name";
+const GLOBAL_SENDER_EMAIL_KEY = "email_sender_global_email";
+const ADDRESS_TOKENS = ["[attendee_email]", "[admin_email]", "[submitter_email]"];
+
+// The person an email normally goes to, as a token that can be removed.
+const defaultRecipientFor = (prefix) => {
+  if (prefix.startsWith("admin_")) return "[admin_email]";
+  if (prefix.startsWith("submitter_")) return "[submitter_email]";
+  return "[attendee_email]";
+};
+
+const splitAddresses = (value) =>
+  String(value || "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+
+// The same rules the sender applies, so an address that saves here is one
+// the email can really go to: plain letters and digits, no double dots, and
+// a domain with at least two parts.
+const isUsableAddress = (item) => {
+  const parts = String(item).split("@");
+  if (parts.length !== 2) return false;
+  const [local, domain] = parts;
+  if (!/^[A-Za-z0-9!#$%&'*+/=?^_`{|}~.-]+$/.test(local)) return false;
+  if (/\.{2,}/.test(domain) || /^\.|\.$/.test(domain)) return false;
+  const labels = domain.split(".");
+  return (
+    labels.length >= 2 &&
+    labels.every((label) => /^[A-Za-z0-9-]+$/.test(label) && !/^-|-$/.test(label))
+  );
+};
+
+const invalidAddresses = (value) =>
+  splitAddresses(value).filter(
+    (item) => !ADDRESS_TOKENS.includes(item) && !isUsableAddress(item),
+  );
+
+// An email that had its own sender before the global default keeps it.
+const usesGlobalSender = (settings, prefix) => {
+  const flag = settings?.[`${prefix}_email_sender_global`];
+  if (flag !== undefined && flag !== "") return String(flag) === "1";
+
+  return (
+    !String(settings?.[`${prefix}_email_sender_name`] || "").trim() &&
+    !String(settings?.[`${prefix}_email_sender_email`] || "").trim()
+  );
+};
 
 const isRichTextEmpty = (value) => {
   const raw = String(value || "");
@@ -236,9 +363,9 @@ const isRichTextEmpty = (value) => {
   return stripped === "";
 };
 
-const isEnabledSetting = (value) => {
+const isEnabledSetting = (value, fallback = true) => {
   if (typeof value === "undefined" || value === null || value === "") {
-    return true;
+    return fallback;
   }
 
   return value === true || value === "1" || value === 1;
@@ -252,6 +379,13 @@ export function SettingsEmails() {
   const [emailEnabled, setEmailEnabled] = useState(true);
   const [senderName, setSenderName] = useState(DEFAULT_SENDER_NAME);
   const [senderEmail, setSenderEmail] = useState(DEFAULT_SENDER_EMAIL);
+  const [useGlobalSender, setUseGlobalSender] = useState(true);
+  const [recipients, setRecipients] = useState("");
+  const [cc, setCc] = useState("");
+  const [bcc, setBcc] = useState("");
+  const [showCopies, setShowCopies] = useState(false);
+  const ccInputRef = useRef(null);
+  const [pendingSave, setPendingSave] = useState(null);
   const [isSaving, setIsSaving] = useState(false);
   const [copiedTag, setCopiedTag] = useState(null);
   const copyTimerRef = useRef(null);
@@ -278,7 +412,7 @@ export function SettingsEmails() {
     );
     setTemplate(
       String(templateValue || "").trim() && !isRichTextEmpty(templateValue)
-        ? templateValue
+        ? withCurrentTagNames(templateValue)
         : (defaults.template || ""),
     );
     setSenderName(
@@ -287,8 +421,10 @@ export function SettingsEmails() {
     setSenderEmail(
       String(senderEmailValue || "").trim() ? senderEmailValue : DEFAULT_SENDER_EMAIL,
     );
-    setEmailEnabled(isEnabledSetting(settings?.[keys.enabled]));
-  }, [activeConfig.defaults, keys, settings]);
+    setEmailEnabled(
+      isEnabledSetting(settings?.[keys.enabled], activeConfig.defaultEnabled !== false),
+    );
+  }, [activeConfig.defaults, activeConfig.defaultEnabled, keys, settings]);
 
   const hydrateTemplateState = (templateKey) => {
     const cfg = TEMPLATE_CONFIG[templateKey] || TEMPLATE_CONFIG.rsvp_confirmation;
@@ -308,7 +444,7 @@ export function SettingsEmails() {
     );
     setTemplate(
       String(templateValue || "").trim() && !isRichTextEmpty(templateValue)
-        ? templateValue
+        ? withCurrentTagNames(templateValue)
         : (defaults.template || ""),
     );
     setSenderName(
@@ -317,12 +453,104 @@ export function SettingsEmails() {
     setSenderEmail(
       String(senderEmailValue || "").trim() ? senderEmailValue : DEFAULT_SENDER_EMAIL,
     );
-    setEmailEnabled(isEnabledSetting(settings?.[cfgKeys.enabled]));
+    setEmailEnabled(isEnabledSetting(settings?.[cfgKeys.enabled], cfg.defaultEnabled !== false));
   };
 
   const handleTemplateChange = (nextTemplate) => {
     hydrateTemplateState(nextTemplate);
     setActiveTemplate(nextTemplate);
+  };
+
+  const globalSenderName = String(settings?.[GLOBAL_SENDER_NAME_KEY] || "");
+  const globalSenderEmail = String(settings?.[GLOBAL_SENDER_EMAIL_KEY] || "");
+  const ownSenderName = String(settings?.[keys.senderName] || "");
+  const ownSenderEmail = String(settings?.[keys.senderEmail] || "");
+  const defaultRecipient = defaultRecipientFor(activeConfig.prefix);
+
+  // Sender and recipients come from what is saved for the email in view.
+  useEffect(() => {
+    const isGlobal = usesGlobalSender(settings, activeConfig.prefix);
+    setUseGlobalSender(isGlobal);
+    if (isGlobal) {
+      setSenderName(globalSenderName);
+      setSenderEmail(globalSenderEmail);
+    }
+    const storedRecipients = settings?.[keys.recipients];
+    setRecipients(
+      typeof storedRecipients === "string" ? storedRecipients : defaultRecipient,
+    );
+    const storedCc = String(settings?.[keys.cc] || "");
+    const storedBcc = String(settings?.[keys.bcc] || "");
+    setCc(storedCc);
+    setBcc(storedBcc);
+    setShowCopies(Boolean(storedCc || storedBcc));
+  }, [
+    activeConfig.prefix,
+    settings,
+    keys,
+    defaultRecipient,
+    globalSenderName,
+    globalSenderEmail,
+  ]);
+
+  const revealCopies = () => {
+    setShowCopies(true);
+    window.requestAnimationFrame(() => ccInputRef.current?.focus());
+  };
+
+  const handleGlobalSenderToggle = (checked) => {
+    const next = checked === true;
+    setUseGlobalSender(next);
+    setSenderName(next ? globalSenderName : ownSenderName);
+    setSenderEmail(next ? globalSenderEmail : ownSenderEmail);
+  };
+
+  const emailsUsingGlobalSender = useMemo(() => {
+    const prefixes = Object.values(TEMPLATE_CONFIG).map((item) => item.prefix);
+    return prefixes.filter(
+      (prefix) =>
+        prefix === activeConfig.prefix || usesGlobalSender(settings, prefix),
+    ).length;
+  }, [settings, activeConfig.prefix]);
+
+  // Checks the addresses, and asks first when the shared sender would change.
+  const requestSave = (override = {}) => {
+    const nextOverride =
+      override && typeof override === "object" && !override?.nativeEvent
+        ? override
+        : {};
+
+    if (!splitAddresses(recipients).length) {
+      showToastError(__("Add at least one recipient.", "eventkoi-lite"));
+      return;
+    }
+
+    const invalid = [
+      ...invalidAddresses(recipients),
+      ...invalidAddresses(cc),
+      ...invalidAddresses(bcc),
+    ];
+    if (invalid.length) {
+      showToastError(
+        sprintf(
+          /* translators: %s: the addresses that are not valid. */
+          __("Check these email addresses: %s", "eventkoi-lite"),
+          invalid.join(", "),
+        ),
+      );
+      return;
+    }
+
+    const changesGlobalSender =
+      useGlobalSender &&
+      (senderName !== globalSenderName || senderEmail !== globalSenderEmail);
+
+    if (changesGlobalSender) {
+      setPendingSave(nextOverride);
+      return;
+    }
+
+    handleSave(nextOverride);
   };
 
   const handleSave = async (override = {}) => {
@@ -332,12 +560,25 @@ export function SettingsEmails() {
 
     try {
       setIsSaving(true);
+      const senderData = useGlobalSender
+        ? {
+            [keys.senderGlobal]: "1",
+            [GLOBAL_SENDER_NAME_KEY]: senderName,
+            [GLOBAL_SENDER_EMAIL_KEY]: senderEmail,
+          }
+        : {
+            [keys.senderGlobal]: "0",
+            [keys.senderName]: senderName,
+            [keys.senderEmail]: senderEmail,
+          };
       const data = {
           [keys.subject]: subject,
           [keys.template]: template,
           [keys.enabled]: emailEnabled ? "1" : "0",
-          [keys.senderName]: senderName,
-          [keys.senderEmail]: senderEmail,
+          ...senderData,
+          [keys.recipients]: recipients,
+          [keys.cc]: cc,
+          [keys.bcc]: bcc,
           ...override,
         };
       const response = await apiRequest({
@@ -371,8 +612,12 @@ export function SettingsEmails() {
     const defaults = activeConfig.defaults || {};
     setSubject(defaults.subject);
     setTemplate(defaults.template);
-    setSenderName(DEFAULT_SENDER_NAME);
-    setSenderEmail(DEFAULT_SENDER_EMAIL);
+    setUseGlobalSender(true);
+    setSenderName(globalSenderName);
+    setSenderEmail(globalSenderEmail);
+    setRecipients(defaultRecipient);
+    setCc("");
+    setBcc("");
 
     try {
       setIsSaving(true);
@@ -385,6 +630,10 @@ export function SettingsEmails() {
           [keys.enabled]: emailEnabled ? "1" : "0",
           [keys.senderName]: DEFAULT_SENDER_NAME,
           [keys.senderEmail]: DEFAULT_SENDER_EMAIL,
+          [keys.senderGlobal]: "1",
+          [keys.recipients]: defaultRecipient,
+          [keys.cc]: "",
+          [keys.bcc]: "",
         },
         headers: {
           "EVENTKOI-API-KEY": eventkoi_params.api_key,
@@ -414,6 +663,10 @@ export function SettingsEmails() {
   const templateSenderNameId = `eventkoi-${activeConfig.prefix}-email-sender-name`;
   const templateSenderEmailId = `eventkoi-${activeConfig.prefix}-email-sender-email`;
   const templateEditorId = `eventkoi-${activeConfig.prefix}-email-template`;
+  const templateGlobalSenderId = `eventkoi-${activeConfig.prefix}-email-sender-global`;
+  const templateRecipientsId = `eventkoi-${activeConfig.prefix}-email-recipients`;
+  const templateCcId = `eventkoi-${activeConfig.prefix}-email-cc`;
+  const templateBccId = `eventkoi-${activeConfig.prefix}-email-bcc`;
 
   return (
     <div className="grid gap-8">
@@ -421,7 +674,7 @@ export function SettingsEmails() {
         <div className="grid w-full">
           <Panel variant="header" className="flex flex-col gap-4">
             <Heading level={3}>{__("Emails", "eventkoi-lite")}</Heading>
-            <div className="flex items-end gap-8 py-4">
+            <div className="flex flex-col gap-4 py-4 sm:flex-row sm:items-end sm:gap-8">
               <div className="grid w-full max-w-[260px] gap-2">
                 <Label htmlFor="eventkoi-email-template">
                   {__("Select email template", "eventkoi-lite")}
@@ -456,13 +709,25 @@ export function SettingsEmails() {
                   </SelectContent>
                 </Select>
               </div>
-              <div>
-                <div>
-                  <span className="font-medium">{__("Recipient:", "eventkoi-lite")}</span>{" "}
-                  {activeConfig.recipient}
+              <div className="grid gap-2">
+                <div className="flex flex-wrap items-center gap-3">
+                  <Switch
+                    id={templateToggleId}
+                    checked={emailEnabled}
+                    onCheckedChange={(value) => {
+                      setEmailEnabled(value);
+                      requestSave({ [keys.enabled]: value ? "1" : "0" });
+                    }}
+                  />
+                  <Label
+                    htmlFor={templateToggleId}
+                    className={`font-normal ${!emailEnabled ? "text-muted-foreground" : ""}`}
+                  >
+                    {activeConfig.enabledLabel}
+                  </Label>
                 </div>
                 <div>
-                  <span className="font-medium">{__("Description:", "eventkoi-lite")}</span>{" "}
+                  <span className="font-medium">{__("Trigger:", "eventkoi-lite")}</span>{" "}
                   {activeConfig.description}
                 </div>
               </div>
@@ -472,23 +737,7 @@ export function SettingsEmails() {
           <Separator />
 
           <Panel>
-            <div className="flex w-full flex-col gap-4 pb-6 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex flex-wrap items-center gap-3">
-                <Switch
-                  id={templateToggleId}
-                  checked={emailEnabled}
-                  onCheckedChange={(value) => {
-                    setEmailEnabled(value);
-                    handleSave({ [keys.enabled]: value ? "1" : "0" });
-                  }}
-                />
-                <Label
-                  htmlFor={templateToggleId}
-                  className={`font-normal ${!emailEnabled ? "text-muted-foreground" : ""}`}
-                >
-                  {activeConfig.enabledLabel}
-                </Label>
-              </div>
+            <div className="flex w-full justify-end pb-6">
               <div className="flex flex-wrap items-center gap-3">
                 <Button
                   type="button"
@@ -499,7 +748,7 @@ export function SettingsEmails() {
                 >
                   {__("Restore defaults", "eventkoi-lite")}
                 </Button>
-                <Button type="button" onClick={() => handleSave()} disabled={isSaving}>
+                <Button type="button" onClick={() => requestSave()} disabled={isSaving}>
                   {isSaving ? __("Saving...", "eventkoi-lite") : __("Save changes", "eventkoi-lite")}
                 </Button>
               </div>
@@ -539,12 +788,112 @@ export function SettingsEmails() {
                       />
                     </div>
                   </div>
+                  <div className="flex items-start gap-2 pt-2">
+                    <Checkbox
+                      id={templateGlobalSenderId}
+                      checked={useGlobalSender}
+                      onCheckedChange={handleGlobalSenderToggle}
+                      disabled={!emailEnabled || isSaving}
+                      className="mt-0.5"
+                    />
+                    <div className="grid gap-1">
+                      <Label
+                        htmlFor={templateGlobalSenderId}
+                        className={`font-normal cursor-pointer ${!emailEnabled ? "text-muted-foreground" : ""}`}
+                      >
+                        {__("Set as global default", "eventkoi-lite")}
+                      </Label>
+                      <p className="m-0 text-sm text-muted-foreground">
+                        {__(
+                          "All emails with this checked use the same sender. Changing it here changes it for all of them.",
+                          "eventkoi-lite",
+                        )}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid w-full gap-6 mb-6">
+                  <div className="grid gap-2">
+                    <Label
+                      htmlFor={templateRecipientsId}
+                      className={!emailEnabled ? "text-muted-foreground" : ""}
+                    >
+                      {__("Recipients", "eventkoi-lite")}
+                    </Label>
+                    <div className="flex items-center gap-4">
+                      <Input
+                        id={templateRecipientsId}
+                        value={recipients}
+                        onChange={(event) => setRecipients(event.target.value)}
+                        placeholder={defaultRecipient}
+                        disabled={!emailEnabled || isSaving}
+                        className="max-w-[520px]"
+                      />
+                      {!showCopies && (
+                        <Button
+                          type="button"
+                          variant="link"
+                          onClick={revealCopies}
+                          disabled={!emailEnabled || isSaving}
+                          className="h-auto shrink-0 px-0 font-normal"
+                        >
+                          {__("Cc/Bcc", "eventkoi-lite")}
+                        </Button>
+                      )}
+                    </div>
+                    <p className="m-0 max-w-[520px] text-sm text-muted-foreground">
+                      {sprintf(
+                        /* translators: 1: address token such as [attendee_email], 2: who it stands for. */
+                        __(
+                          "Separate addresses with commas. %1$s sends to: %2$s.",
+                          "eventkoi-lite",
+                        ),
+                        defaultRecipient,
+                        activeConfig.recipient,
+                      )}
+                    </p>
+                  </div>
+                  {showCopies && (
+                    <div className="flex max-w-[520px] flex-col gap-8 sm:flex-row sm:items-start">
+                      <div className="grid flex-1 gap-2">
+                        <Label
+                          htmlFor={templateCcId}
+                          className={!emailEnabled ? "text-muted-foreground" : ""}
+                        >
+                          {__("Cc", "eventkoi-lite")}
+                        </Label>
+                        <Input
+                          ref={ccInputRef}
+                          id={templateCcId}
+                          value={cc}
+                          onChange={(event) => setCc(event.target.value)}
+                          disabled={!emailEnabled || isSaving}
+                        />
+                      </div>
+                      <div className="grid flex-1 gap-2">
+                        <Label
+                          htmlFor={templateBccId}
+                          className={!emailEnabled ? "text-muted-foreground" : ""}
+                        >
+                          {__("Bcc", "eventkoi-lite")}
+                        </Label>
+                        <Input
+                          id={templateBccId}
+                          value={bcc}
+                          onChange={(event) => setBcc(event.target.value)}
+                          disabled={!emailEnabled || isSaving}
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <ProLaunch
                   headline={__("Upgrade to customize email templates", "eventkoi-lite")}
                   minimal
                   className="mb-6"
+                  source="settings-emails"
                 />
 
                 <div className="grid w-full max-w-[520px] gap-2 mb-6">
@@ -621,6 +970,44 @@ export function SettingsEmails() {
           </Panel>
         </div>
       </Box>
+      <AlertDialog
+        open={pendingSave !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingSave(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {__("Change the global default sender?", "eventkoi-lite")}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {sprintf(
+                /* translators: %d: number of emails using the global default sender. */
+                _n(
+                  "%d email uses the global default and will send from the new sender.",
+                  "%d emails use the global default and will send from the new sender.",
+                  emailsUsingGlobalSender,
+                  "eventkoi-lite",
+                ),
+                emailsUsingGlobalSender,
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{__("Cancel", "eventkoi-lite")}</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                const override = pendingSave || {};
+                setPendingSave(null);
+                handleSave(override);
+              }}
+            >
+              {__("Change sender", "eventkoi-lite")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

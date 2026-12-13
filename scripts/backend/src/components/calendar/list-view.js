@@ -1,3 +1,4 @@
+import { NewTabNote } from "@/components/new-tab-note";
 import { AspectRatio } from "@/components/ui/aspect-ratio";
 import { buildTimeline, safeNormalizeTimeZone } from "@/lib/date-utils";
 import { cn } from "@/lib/utils";
@@ -87,12 +88,19 @@ export function ListView({
   timezone,
   showImage,
   showDescription,
+  descriptionSource = "excerpt",
   showLocation,
   borderSize,
   borderStyle,
   timeFormat,
   loading,
 }) {
+  // The line under the title is the excerpt, or the description summary when
+  // the event has no excerpt or the calendar asks for the description only.
+  const summaryText = (event) =>
+    descriptionSource === "description"
+      ? event?.description || ""
+      : event?.excerpt || event?.description || "";
   if (events === null || loading) {
     return (
       <div
@@ -174,7 +182,7 @@ export function ListView({
               >
                 <Globe className="w-4 h-4 min-w-4 text-muted-foreground/90" />
                 {label}
-              </a>
+              <NewTabNote /></a>
             );
           }
 
@@ -290,9 +298,9 @@ export function ListView({
                 </a>
               </h3>
 
-              {showDescription === "yes" && event.description && (
+              {showDescription === "yes" && summaryText(event) && (
                 <p className="text-base text-muted-foreground line-clamp-2 m-0">
-                  {event.description}
+                  {summaryText(event)}
                 </p>
               )}
 

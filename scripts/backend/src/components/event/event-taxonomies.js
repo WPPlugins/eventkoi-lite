@@ -1,12 +1,15 @@
+import { Box } from "@/components/box";
 import { Heading } from "@/components/heading";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Label } from "@/components/ui/label";
+import { ShortcodeBox } from "@/components/ShortcodeBox";
+import { MultiSelect } from "@/components/ui/multiselect";
 import { useEventEditContext } from "@/hooks/EventEditContext";
+import { __, sprintf } from "@wordpress/i18n";
 
 // Third-party taxonomies registered for events (e.g. a site's Places or
 // Activities), assignable without leaving the EventKoi editor. EventKoi's
-// own calendar taxonomy is excluded server-side.
-export function EventTaxonomies() {
+// own calendar taxonomy is excluded server-side. Terms are picked with the
+// same multi-select search dropdown as the event calendar.
+export function EventTaxonomies({ showAttributes = false }) {
   const { event, setEvent } = useEventEditContext();
   // Only surface taxonomies that actually have terms; an empty one would render
   // a labeled box with nothing assignable inside it.
@@ -18,20 +21,29 @@ export function EventTaxonomies() {
     return null;
   }
 
-  const toggleTerm = (taxonomy, termId, checked) => {
-    setEvent((prev) => ({
-      ...prev,
-      custom_taxonomies: (prev.custom_taxonomies || []).map((item) => {
-        if (item.taxonomy !== taxonomy) return item;
-        const assigned = new Set((item.assigned || []).map(Number));
-        if (checked) {
-          assigned.add(Number(termId));
-        } else {
-          assigned.delete(Number(termId));
-        }
-        return { ...item, assigned: Array.from(assigned) };
-      }),
-    }));
+  const setAssigned = (taxonomy, selection) => {
+    const next = selection.map((s) => Number(s.id));
+
+    setEvent((prev) => {
+      const current = (prev.custom_taxonomies || []).find(
+        (item) => item.taxonomy === taxonomy
+      );
+      // MultiSelect reports its selection on mount as well; writing an
+      // identical assignment back would mark the event dirty for nothing.
+      const same =
+        current &&
+        JSON.stringify((current.assigned || []).map(Number)) ===
+          JSON.stringify(next);
+
+      if (same) return prev;
+
+      return {
+        ...prev,
+        custom_taxonomies: (prev.custom_taxonomies || []).map((item) =>
+          item.taxonomy === taxonomy ? { ...item, assigned: next } : item
+        ),
+      };
+    });
   };
 
   // Order terms parent-first so hierarchical taxonomies read as a tree.
@@ -60,32 +72,57 @@ export function EventTaxonomies() {
   };
 
   return (
-    <div className="flex flex-col gap-6">
+    <>
       {taxonomies.map((item) => {
-        const assigned = new Set((item.assigned || []).map(Number));
+        const ordered = orderedTerms(item);
+        const options = ordered.map((term) => ({
+          id: Number(term.id),
+          name: term.name,
+          depth: term.depth,
+        }));
+        const byId = new Map(options.map((option) => [option.id, option]));
+        // Assignments outside the preloaded term set (a taxonomy larger than
+        // the 500-term preload) must stay in the selection, or saving would
+        // silently drop them.
+        const selected = (item.assigned || []).map(Number).map(
+          (id) => byId.get(id) || { id, name: `#${id}` }
+        );
+        const lower = String(item.label || "").toLowerCase();
+
         return (
-          <div key={item.taxonomy} className="flex flex-col gap-2">
-            <Heading level={4}>{item.label}</Heading>
-            <div className="max-h-52 overflow-y-auto rounded-md border border-border p-3 flex flex-col gap-1.5">
-              {orderedTerms(item).map((term) => (
-                <label
-                  key={term.id}
-                  className="flex items-center gap-2 text-sm cursor-pointer"
-                  style={{ paddingLeft: `${term.depth * 18}px` }}
-                >
-                  <Checkbox
-                    checked={assigned.has(Number(term.id))}
-                    onCheckedChange={(checked) =>
-                      toggleTerm(item.taxonomy, term.id, !!checked)
-                    }
-                  />
-                  <span>{term.name}</span>
-                </label>
-              ))}
-            </div>
-          </div>
+          <Box container key={item.taxonomy} className="gap-4">
+            {/* Each taxonomy is its own container titled with its own name:
+                someone who went to the trouble of building "Locations" is
+                looking for Locations, not a generic "Taxonomies" box. */}
+            <Heading level={3}>{item.label}</Heading>
+            <MultiSelect
+              options={options}
+              placeholder={sprintf(
+                /* translators: %s: taxonomy plural label, lowercase */
+                __("Select %s", "eventkoi-lite"),
+                lower
+              )}
+              noItems={__("No terms found.", "eventkoi-lite")}
+              searchPlaceholder={sprintf(
+                /* translators: %s: taxonomy plural label, lowercase */
+                __("Search %s", "eventkoi-lite"),
+                lower
+              )}
+              value={selected}
+              onSelectionChange={(selection) =>
+                setAssigned(item.taxonomy, selection)
+              }
+            />
+            {showAttributes && (
+              <ShortcodeBox
+                attribute={`event_tax_${item.taxonomy}`}
+                data={`tax_${item.taxonomy}`}
+                eventId={event?.id}
+              />
+            )}
+          </Box>
         );
       })}
-    </div>
+    </>
   );
 }

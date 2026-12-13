@@ -1,13 +1,17 @@
+import { NewTabNote } from "@/components/new-tab-note";
+
 export function BigLink({
   href,
   children,
   disabled = false,
   className = "",
   target = "_blank",
+  onClick,
 }) {
   return (
     <a
       href={disabled ? undefined : href}
+      onClick={disabled ? undefined : onClick}
       target={disabled ? undefined : target}
       rel={target === "_blank" ? "noopener noreferrer" : undefined}
       aria-disabled={disabled}
@@ -23,6 +27,7 @@ export function BigLink({
       `}
     >
       {children}
+      {!disabled && target === "_blank" ? <NewTabNote /> : null}
     </a>
   );
 }

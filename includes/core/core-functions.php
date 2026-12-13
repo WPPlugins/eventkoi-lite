@@ -28,6 +28,28 @@ function eventkoi_decode_term_name( $name ) {
 }
 
 /**
+ * Plain-text event title for places that print text rather than HTML.
+ *
+ * WordPress runs get_the_title() through wptexturize, which turns "&" into
+ * "&#038;". That is right inside HTML, but it shows up literally in the React
+ * admin, in email subjects and in payment gateway metadata. This returns the
+ * title the way it was typed, without tags or leftover entities.
+ *
+ * @param int $event_id Event ID.
+ * @return string
+ */
+function eventkoi_event_title_text( $event_id ) {
+	$event_id = absint( $event_id );
+	if ( ! $event_id ) {
+		return '';
+	}
+
+	$title = get_post_field( 'post_title', $event_id, 'raw' );
+
+	return trim( html_entity_decode( wp_strip_all_tags( (string) $title ), ENT_QUOTES, 'UTF-8' ) );
+}
+
+/**
  * Resolve a usable event_cal term_id with validation and fallbacks.
  *
  * Tries (in order): caller-preferred ids, the eventkoi_default_event_cal
@@ -116,9 +138,10 @@ function eventkoi_get_event( $event_id ) {
 		array(),
 		false,
 		array(
-			'include'  => array( $event_id ),
-			'per_page' => 1,
-			'post_status' => $post_status,
+			'include'            => array( $event_id ),
+			'per_page'           => 1,
+			'post_status'        => $post_status,
+			'keep_locked_fields' => ! \EventKoi\Core\Event::is_locked_for_visitor( $event_id ),
 		)
 	);
 
@@ -319,6 +342,32 @@ function eventkoi_get_content() {
 }
 
 /**
+ * Sanitize the visible calendar views for a block, shortcode, or module.
+ *
+ * Accepts a CSV string or array of view keys. Unknown keys are dropped and an
+ * empty result falls back to every view, so existing embeds keep the full
+ * Month/Week/List toggle unless one was explicitly hidden.
+ *
+ * @param mixed $value Raw views value.
+ * @return string[] Ordered subset of month, week, list — never empty.
+ */
+function eventkoi_sanitize_calendar_views( $value ) {
+	$all = array( 'month', 'week', 'list' );
+
+	if ( is_string( $value ) ) {
+		$value = explode( ',', $value );
+	}
+
+	if ( ! is_array( $value ) ) {
+		return $all;
+	}
+
+	$views = array_values( array_intersect( $all, array_map( 'sanitize_key', array_map( 'trim', array_filter( $value, 'is_scalar' ) ) ) ) );
+
+	return empty( $views ) ? $all : $views;
+}
+
+/**
  * Get calendar template content.
  *
  * @param int    $calendar_id Calendar ID.
@@ -369,9 +418,21 @@ function eventkoi_get_calendar_content( $calendar_id = 0, $display = '', $args =
 	$date_start       = isset( $args['date_start'] ) ? sanitize_text_field( $args['date_start'] ) : '';
 	$date_end         = isset( $args['date_end'] ) ? sanitize_text_field( $args['date_end'] ) : '';
 	$expand_instances = isset( $args['expand_instances'] ) ? (bool) $args['expand_instances'] : false;
+	$visible_views    = eventkoi_sanitize_calendar_views( $args['views'] ?? '' );
+	$show_timezone    = isset( $args['show_timezone'] )
+		? (bool) filter_var( $args['show_timezone'], FILTER_VALIDATE_BOOLEAN )
+		: (bool) $calendar::get_show_timezone();
 	$container_id     = 'eventkoi-calendar-' . uniqid();
 	$content_size     = ! empty( $args['layout']['contentSize'] ) ? sanitize_text_field( $args['layout']['contentSize'] ) : '';
 	$wide_size        = ! empty( $args['layout']['wideSize'] ) ? sanitize_text_field( $args['layout']['wideSize'] ) : '';
+
+	// Which text the list prints under each event title: the description
+	// summary or the hand-written excerpt. An embed argument wins over the
+	// calendar setting.
+	$description_source = isset( $args['description_source'] ) ? sanitize_key( (string) $args['description_source'] ) : 'details';
+	if ( ! in_array( $description_source, array( 'description', 'excerpt' ), true ) ) {
+		$description_source = 'excerpt';
+	}
 
 	if ( empty( $content_size ) && is_tax( 'event_cal' ) ) {
 		$content_size = '1100px';
@@ -425,8 +486,10 @@ function eventkoi_get_calendar_content( $calendar_id = 0, $display = '', $args =
 	$style_parts = array();
 	if ( ! empty( $content_size ) ) {
 		$style_parts[] = 'max-width:' . esc_attr( $content_size );
-		$style_parts[] = 'margin-left:auto';
-		$style_parts[] = 'margin-right:auto';
+		// One declaration for both sides. A theme that rewrote the exact
+		// max-width;margin-left;margin-right string with a regex left a broken
+		// class behind, and the calendar lost all its styles.
+		$style_parts[] = 'margin-inline:auto';
 	}
 	$style = ! empty( $style_parts ) ? implode( ';', $style_parts ) . ';' : '';
 
@@ -463,7 +526,10 @@ function eventkoi_get_calendar_content( $calendar_id = 0, $display = '', $args =
 				data-date-end="%22$s"
 				data-expand-instances="%23$s"
 				data-feed-url="%24$s"
-				data-feed-webcal="%25$s">
+				data-feed-webcal="%25$s"
+				data-visible-views="%26$s"
+				data-show-timezone="%27$s"
+				data-description-source="%28$s">
 			</div>
 		</div>
 	<!-- /wp:group -->',
@@ -491,21 +557,21 @@ function eventkoi_get_calendar_content( $calendar_id = 0, $display = '', $args =
 		esc_attr( $date_end ),                      // %22$s
 		$expand_instances ? '1' : '0',              // %23$s
 		esc_url( $feed_url ),                        // %24$s
-		esc_url( $feed_webcal_url, array( 'https', 'http', 'webcal' ) ) // %25$s
+		esc_url( $feed_webcal_url, array( 'https', 'http', 'webcal' ) ), // %25$s
+		esc_attr( implode( ',', $visible_views ) ), // %26$s
+		esc_attr( $show_timezone ? '1' : '0' ), // %27$s
+		esc_attr( $description_source )          // %28$s
 	);
 
 	$output = do_blocks( apply_filters( 'eventkoi_get_calendar_content', $calendar_template ) );
 
 	// Only wrap when viewing a calendar term page.
+	// Plain markup on purpose: a page builder re-parses its widget output as
+	// blocks, and a post-title block there would print whichever post is
+	// global instead of the calendar's name.
 	if ( is_tax( 'event_cal' ) ) {
 		$title = sprintf(
-			'<!-- wp:group {"className":"eventkoi-title"} -->
-		<div class="wp-block-group eventkoi-title" style="%2$s">
-			<!-- wp:post-title {"level":1} -->
-			<h1 class="wp-block-post-title">%1$s</h1>
-			<!-- /wp:post-title -->
-		</div>
-		<!-- /wp:group -->',
+			'<div class="wp-block-group eventkoi-title" style="%2$s"><h1 class="wp-block-post-title">%1$s</h1></div>',
 			esc_html( eventkoi_decode_term_name( $term->name ) ),
 			esc_attr( $style )
 		);
@@ -1751,6 +1817,46 @@ function eventkoi_format_datetime_range( $start_ts, $end_ts = null, $all_day = f
 }
 
 /**
+ * Normalise a stored Stripe webhook slot into a plain array.
+ *
+ * Pro saved the SDK's WebhookEndpoint object straight into the settings
+ * option in earlier versions. That option is autoloaded, so WordPress
+ * unserializes it before any SDK is loaded (Lite ships none) and PHP hands
+ * back a __PHP_Incomplete_Class whose every property read warns and returns
+ * null. Dig the values out of whatever shape is stored.
+ *
+ * @param mixed $slot Stored slot: array, StripeObject, incomplete class or scalar.
+ * @return array<string, mixed> Webhook values (id, secret, url, ...) or an empty array.
+ */
+function eventkoi_stripe_webhook_slot_values( $slot ) {
+	if ( is_array( $slot ) ) {
+		return $slot;
+	}
+
+	if ( ! is_object( $slot ) ) {
+		return array();
+	}
+
+	if ( '__PHP_Incomplete_Class' === get_class( $slot ) ) {
+		// StripeObject keeps its data in the protected $_values property, which
+		// an array cast exposes under a mangled "\0*\0_values" key.
+		foreach ( (array) $slot as $property => $value ) {
+			if ( is_array( $value ) && '_values' === substr( (string) $property, -7 ) ) {
+				return $value;
+			}
+		}
+
+		return array();
+	}
+
+	if ( class_exists( '\Stripe\StripeObject', false ) && $slot instanceof \Stripe\StripeObject ) {
+		return (array) $slot->toArray();
+	}
+
+	return get_object_vars( $slot );
+}
+
+/**
  * Retrieves Stripe's webhook secret.
  *
  * @return string The Stripe webhook secret.
@@ -1762,12 +1868,22 @@ function eventkoi_get_stripe_webhook_secret() {
 	} else {
 		$settings       = \EventKoi\Core\Settings::get();
 		$webhook        = $settings['stripe_webhook'] ?? null;
+		$mode           = isset( $settings['stripe']['mode'] ) ? (string) $settings['stripe']['mode'] : ( $settings['mode'] ?? 'test' );
 		$webhook_secret = '';
 
-		if ( is_object( $webhook ) && ! empty( $webhook->secret ) ) {
-			$webhook_secret = sanitize_text_field( (string) $webhook->secret );
-		} elseif ( is_array( $webhook ) && ! empty( $webhook['secret'] ) ) {
-			$webhook_secret = sanitize_text_field( (string) $webhook['secret'] );
+		// Prefer the mode-specific webhook stored under stripe_webhook[mode].
+		if ( is_array( $webhook ) && isset( $webhook[ $mode ] ) ) {
+			$slot = eventkoi_stripe_webhook_slot_values( $webhook[ $mode ] );
+			if ( ! empty( $slot['secret'] ) ) {
+				$webhook_secret = sanitize_text_field( (string) $slot['secret'] );
+			}
+		}
+
+		if ( '' === $webhook_secret ) {
+			$legacy = eventkoi_stripe_webhook_slot_values( $webhook );
+			if ( ! empty( $legacy['secret'] ) ) {
+				$webhook_secret = sanitize_text_field( (string) $legacy['secret'] );
+			}
 		}
 	}
 

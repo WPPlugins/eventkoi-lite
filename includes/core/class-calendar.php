@@ -181,6 +181,7 @@ class Calendar {
 			'count'           => self::get_count(),
 			'display'         => self::get_display(),
 			'timeframe'       => self::get_timeframe(),
+			'show_timezone'   => self::get_show_timezone(),
 			'startday'        => self::get_startday(),
 			'day_start_time'  => self::get_day_start_time(),
 			'shortcode'       => self::get_shortcode(),
@@ -337,6 +338,20 @@ class Calendar {
 	}
 
 	/**
+	 * Whether the frontend timezone label shows. Defaults to true so existing
+	 * calendars keep showing it; a stored '0' hides it (Kim, GHGUBXLR).
+	 *
+	 * @return bool
+	 */
+	public static function get_show_timezone() {
+		$stored = get_term_meta( self::$calendar_id, 'show_timezone', true );
+
+		$show = ( '' === $stored ) ? true : rest_sanitize_boolean( $stored );
+
+		return (bool) apply_filters( 'eventkoi_get_calendar_show_timezone', $show, self::$calendar_id, self::$calendar );
+	}
+
+	/**
 	 * Get week start day.
 	 *
 	 * @return string Start day key (e.g. 'monday', 'sunday', etc.).
@@ -476,6 +491,7 @@ class Calendar {
 
 		update_term_meta( self::$calendar_id, 'display', (string) $display );
 		update_term_meta( self::$calendar_id, 'timeframe', (string) $timeframe );
+		update_term_meta( self::$calendar_id, 'show_timezone', ( array_key_exists( 'show_timezone', $meta ) && ! rest_sanitize_boolean( $meta['show_timezone'] ) ) ? '0' : '1' );
 		update_term_meta( self::$calendar_id, 'startday', (string) $startday );
 		if ( '' !== $day_start_time ) {
 			update_term_meta( self::$calendar_id, 'day_start_time', (string) $day_start_time );
@@ -720,10 +736,30 @@ class Calendar {
 			}
 		}
 
+		/**
+		 * Filter the WP_Query arguments used to fetch events.
+		 *
+		 * Lets developers inject custom constraints (for example a tax_query on
+		 * their own taxonomy) into every event listing driven by get_events,
+		 * including the Query Loop block render.
+		 *
+		 * @param array $query_args WP_Query arguments about to run.
+		 * @param array $args       The get_events args (per_page, orderby, dates, ...).
+		 * @param array $ids        Calendar term IDs the listing is scoped to.
+		 */
+		$query_args = apply_filters( 'eventkoi_events_query_args', $query_args, $args, (array) $ids );
+
 		$events = get_posts( $query_args );
 
 		foreach ( $events as $item ) {
 			$event = new \EventKoi\Core\Event( $item->ID );
+
+			// Rows of an event dated away from the requested range are all
+			// dropped by the date filter below, and building them is most of
+			// the work on a calendar with hundreds of past events.
+			if ( 'recurring' === $event::get_date_type() || ( ( $start_date || $end_date ) && ! self::event_dates_near_range( $event, $start_date, $end_date ) ) ) {
+				continue;
+			}
 
 			$overrides     = $event::get_recurrence_overrides();
 			$instance_ts   = eventkoi_get_instance_id();
@@ -780,18 +816,23 @@ class Calendar {
 						$cal_uses_24h    = ! empty( $cal_settings['time_format'] ) && '24' === $cal_settings['time_format'];
 						$full_fmt        = $cal_uses_24h ? 'H:i' : 'g:ia';
 						$round_fmt       = $cal_uses_24h ? 'H' : 'ga';
-						$start_time_full = gmdate( $full_fmt, $start_dt_utc->getTimestamp() );
-						$end_time_full   = gmdate( $full_fmt, $end_dt_utc->getTimestamp() );
+						// Labels are wall-clock text, so they follow the site
+						// timezone like every other rendered date. The minute
+						// check has to run in that same zone: half-hour offset
+						// zones (Kolkata, Kathmandu) turn a round UTC hour into
+						// a :30 or :45 local time.
+						$start_time_full = wp_date( $full_fmt, $start_dt_utc->getTimestamp() );
+						$end_time_full   = wp_date( $full_fmt, $end_dt_utc->getTimestamp() );
 
-						$start_minutes = gmdate( 'i', $start_dt_utc->getTimestamp() );
-						$end_minutes   = gmdate( 'i', $end_dt_utc->getTimestamp() );
+						$start_minutes = wp_date( 'i', $start_dt_utc->getTimestamp() );
+						$end_minutes   = wp_date( 'i', $end_dt_utc->getTimestamp() );
 
 						$start_time = ( '00' === $start_minutes )
-							? gmdate( $round_fmt, $start_dt_utc->getTimestamp() )
+							? wp_date( $round_fmt, $start_dt_utc->getTimestamp() )
 							: $start_time_full;
 
 						$end_time = ( '00' === $end_minutes )
-							? gmdate( $round_fmt, $end_dt_utc->getTimestamp() )
+							? wp_date( $round_fmt, $end_dt_utc->getTimestamp() )
 							: $end_time_full;
 
 					$record = array(
@@ -810,6 +851,7 @@ class Calendar {
 						'allDay'        => $is_all_day,
 						'url'           => self::append_frontend_timezone_arg( $event::get_url() ),
 						'description'   => $event::get_summary(),
+						'excerpt'       => $event::get_excerpt_text(),
 						'address1'      => $primary['address1'] ?? '',
 						'address2'      => $primary['address2'] ?? '',
 						'latitude'      => $event::get_latitude(),
@@ -817,6 +859,7 @@ class Calendar {
 						'embed_gmap'    => $event::get_embed_gmap(),
 						'gmap_link'     => $event::get_gmap_link(),
 						'thumbnail'     => $event::get_image(),
+						'thumbnail_alt' => $event::get_image_alt(),
 						'type'          => ! empty( $primary_type ) ? $primary_type : $event::get_type(),
 						'virtual_url'   => $virtual_url,
 						'link_text'     => $link_text,
@@ -881,6 +924,7 @@ class Calendar {
 						'allDay'        => ! empty( $first['all_day'] ),
 						'url'           => self::append_frontend_timezone_arg( $event::get_url() ),
 						'description'   => $event::get_summary(),
+						'excerpt'       => $event::get_excerpt_text(),
 						'address1'      => $primary['address1'] ?? '',
 						'address2'      => $primary['address2'] ?? '',
 						'address3'      => '',
@@ -889,6 +933,7 @@ class Calendar {
 						'embed_gmap'    => $event::get_embed_gmap(),
 						'gmap_link'     => $event::get_gmap_link(),
 						'thumbnail'     => $event::get_image(),
+						'thumbnail_alt' => $event::get_image_alt(),
 						'type'          => ! empty( $primary_type ) ? $primary_type : $event::get_type(),
 						'virtual_url'   => $virtual_url,
 						'link_text'     => $link_text,
@@ -941,10 +986,11 @@ class Calendar {
 							'end_real'      => $end_real,
 							'end_all_day'   => ! empty( $instance['all_day'] ),
 							'allDay'        => ! empty( $instance['all_day'] ),
-							'url'           => $event::is_package()
+							'url'           => $event::is_package() || 'selected' === $event::get_standard_type()
 								? self::append_frontend_timezone_arg( $event::get_url() )
 								: self::append_event_day_arg( self::append_frontend_timezone_arg( $event::get_url() ), $i ),
 							'description'   => $event::get_summary(),
+							'excerpt'       => $event::get_excerpt_text(),
 							'address1'      => $primary['address1'] ?? '',
 							'address2'      => $primary['address2'] ?? '',
 							'address3'      => '',
@@ -953,6 +999,7 @@ class Calendar {
 							'embed_gmap'    => $event::get_embed_gmap(),
 							'gmap_link'     => $event::get_gmap_link(),
 							'thumbnail'     => $event::get_image(),
+							'thumbnail_alt' => $event::get_image_alt(),
 							'type'          => ! empty( $primary_type ) ? $primary_type : $event::get_type(),
 							'virtual_url'   => $virtual_url,
 							'link_text'     => $link_text,
@@ -1071,7 +1118,8 @@ class Calendar {
 					return ( 2 === $a_rank ) ? ( $b_ts <=> $a_ts ) : ( $a_ts <=> $b_ts );
 				}
 			);
-		} elseif ( 'upcoming' === $orderby || 'past' === $orderby ) {
+		} elseif ( in_array( $orderby, array( 'event_start', 'upcoming', 'past' ), true ) ) {
+			// Start date order follows the event's start, like the Pro list.
 			usort(
 				$results,
 				static function ( $a, $b ) use ( $order ) {
@@ -1226,6 +1274,18 @@ class Calendar {
 			// Restore so the REST caller's ::get_meta() reads its own context.
 			self::$calendar    = $prev_calendar;
 			self::$calendar_id = $prev_calendar_id;
+		}
+
+		// Lists are cached and shared between visitors, so a protected event's
+		// private details never go in them. A single event page asks to keep them
+		// once it knows this visitor may see them.
+		if ( empty( $args['keep_locked_fields'] ) ) {
+			foreach ( $results as $index => $row ) {
+				$row_event_id = absint( $row['event_id'] ?? ( $row['id'] ?? 0 ) );
+				if ( $row_event_id && Event::is_password_protected( $row_event_id ) ) {
+					$results[ $index ] = Event::strip_locked_fields( $row );
+				}
+			}
 		}
 
 		return array(
@@ -1698,6 +1758,70 @@ class Calendar {
 	}
 
 	/**
+	 * Whether a one-time event's dates come near a Y-m-d range.
+	 *
+	 * Reads the same dates the calendar rows are built from. Rows are
+	 * filtered on their UTC start and all-day rows end a day later, so the
+	 * range is widened by three days each side. An event with a date that
+	 * cannot be read is kept.
+	 *
+	 * @param object $event      Event object.
+	 * @param string $start_date Range start, Y-m-d, or empty.
+	 * @param string $end_date   Range end, Y-m-d, or empty.
+	 * @return bool
+	 */
+	private static function event_dates_near_range( $event, $start_date, $end_date ) {
+		$dates = array();
+
+		if ( 'continuous' === $event::get_standard_type() ) {
+			$dates[] = $event::get_start_date();
+			$dates[] = $event::get_end_date();
+		}
+
+		foreach ( (array) $event::get_event_days() as $day ) {
+			if ( is_array( $day ) ) {
+				$dates[] = $day['start_date'] ?? '';
+				$dates[] = $day['end_date'] ?? '';
+			}
+		}
+
+		$first = null;
+		$last  = null;
+
+		foreach ( $dates as $date ) {
+			if ( ! is_string( $date ) || '' === $date ) {
+				continue;
+			}
+
+			$ts = strtotime( $date );
+			if ( false === $ts ) {
+				return true;
+			}
+
+			$first = null === $first ? $ts : min( $first, $ts );
+			$last  = null === $last ? $ts : max( $last, $ts );
+		}
+
+		if ( null === $first ) {
+			return true;
+		}
+
+		$margin = 3 * DAY_IN_SECONDS;
+		$from   = '' !== (string) $start_date ? strtotime( $start_date . ' 00:00:00 UTC' ) : false;
+		$to     = '' !== (string) $end_date ? strtotime( $end_date . ' 23:59:59 UTC' ) : false;
+
+		if ( false !== $from && $last < $from - $margin ) {
+			return false;
+		}
+
+		if ( false !== $to && $first > $to + $margin ) {
+			return false;
+		}
+
+		return true;
+	}
+
+	/**
 	 * Helper to format an event instance into a calendar array.
 	 *
 	 * @param object             $event             Event object.
@@ -1774,6 +1898,7 @@ class Calendar {
 			'allDay'        => ! empty( $event::get_first_instance()['all_day'] ),
 			'url'           => $url,
 			'description'   => $event::get_summary(),
+			'excerpt'       => $event::get_excerpt_text(),
 			'address1'      => $override_primary['address1'] ?? '',
 			'address2'      => $override_primary['address2'] ?? '',
 			'address3'      => '',
@@ -1782,6 +1907,7 @@ class Calendar {
 			'embed_gmap'    => $override_primary['embed_gmap'] ?? $event::get_embed_gmap(),
 			'gmap_link'     => $override_primary['gmap_link'] ?? $event::get_gmap_link(),
 			'thumbnail'     => ! empty( $override['image'] ) ? esc_url_raw( $override['image'] ) : $event::get_image(),
+			'thumbnail_alt' => ! empty( $override['image'] ) ? '' : $event::get_image_alt(),
 			'type'          => ! empty( $override_primary_type ) ? $override_primary_type : $event::get_type(),
 			'virtual_url'   => $override_virtual_url,
 			'link_text'     => $override_link_text,

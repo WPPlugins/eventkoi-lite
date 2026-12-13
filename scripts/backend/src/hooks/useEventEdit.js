@@ -53,6 +53,9 @@ export function useEventEdit() {
       // Ensure recurrence_rules is always an array
       const safeEvent = {
         ...response,
+        // A placeholder that was never filled in edits like any other draft.
+        wp_status:
+          response.wp_status === "auto-draft" ? "draft" : response.wp_status,
         recurrence_rules: Array.isArray(response.recurrence_rules)
           ? response.recurrence_rules
           : [],
@@ -109,6 +112,10 @@ export function useEventEdit() {
       };
       setEvent(newEvent);
       setLoading(false);
+    } else if (event?.id === eventId) {
+      // Already open, e.g. a new event that just got its ID. Loading it again
+      // would replace what is being typed.
+      fetchSettings().finally(() => setLoading(false));
     } else {
       Promise.all([fetchEvent(), fetchSettings()]).finally(() =>
         setLoading(false)

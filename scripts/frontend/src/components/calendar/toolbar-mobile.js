@@ -21,6 +21,7 @@ export function ToolbarMobile(props) {
     setView,
     display,
     setDisplay,
+    visibleViews,
     isTodayInRange,
     search,
     setSearch,
@@ -35,6 +36,7 @@ export function ToolbarMobile(props) {
     timezone,
     timeFormat,
     searchScope,
+    searching,
     onSearchScopePrev,
     onSearchScopeNext,
     feedUrl,
@@ -51,7 +53,7 @@ export function ToolbarMobile(props) {
 
   if (isEmpty) {
     return (
-      <div className="ek-mobile-only flex-col w-full gap-4">
+      <div className="eventkoi-calendar-toolbar ek-mobile-only flex-col w-full gap-4">
         {/* Row 1 skeletons */}
         <div className="flex justify-between items-center">
           <Skeleton className="h-10 w-20 rounded-md" /> {/* Today */}
@@ -72,7 +74,7 @@ export function ToolbarMobile(props) {
   }
 
   return (
-    <div className="ek-mobile-only flex-col w-full gap-4">
+    <div className="eventkoi-calendar-toolbar ek-mobile-only flex-col w-full gap-4">
       {/* Row 1: Today + toggle. Wraps so Subscribe + the three-option view
           toggle never overflow narrow phones. */}
       <div className="flex flex-wrap justify-between items-center gap-2">
@@ -83,7 +85,7 @@ export function ToolbarMobile(props) {
         />
         <div className="flex flex-wrap items-center justify-end gap-2">
           <SubscribeButton feedUrl={feedUrl} feedWebcal={feedWebcal} />
-          <ViewToggle calendarApi={calendarApi} view={view} setView={setView} display={display} setDisplay={setDisplay} />
+          <ViewToggle calendarApi={calendarApi} view={view} setView={setView} display={display} setDisplay={setDisplay} visibleViews={visibleViews} />
         </div>
       </div>
 
@@ -105,6 +107,7 @@ export function ToolbarMobile(props) {
             timezone={timezone}
             timeFormat={timeFormat}
             searchScope={searchScope}
+            searching={searching}
             onSearchScopePrev={onSearchScopePrev}
             onSearchScopeNext={onSearchScopeNext}
             setSearchOpen={setSearchOpen}
@@ -117,8 +120,9 @@ export function ToolbarMobile(props) {
               calendarApi={calendarApi}
               currentDate={currentDate}
               setCurrentDate={setCurrentDate}
+              timezone={timezone}
             />
-            {view === "timeGridWeek" || view === "week" ? (
+            {display !== "list" && (view === "timeGridWeek" || view === "week") ? (
               <WeekPopover
                 calendarApi={calendarApi}
                 currentDate={currentDate}
@@ -129,6 +133,7 @@ export function ToolbarMobile(props) {
                 calendarApi={calendarApi}
                 currentDate={currentDate}
                 setCurrentDate={setCurrentDate}
+                timezone={timezone}
               />
             )}
           </div>
@@ -136,7 +141,7 @@ export function ToolbarMobile(props) {
           <Button
             variant="outline"
             size="icon"
-            className="rounded shadow-sm border border-solid border-border cursor-pointer"
+            className="eventkoi-calendar-search-button rounded shadow-sm border border-solid border-border cursor-pointer"
             onClick={() => {
               setSearchOpen(true);
               setTimeout(() => inputRef.current?.focus(), 50);

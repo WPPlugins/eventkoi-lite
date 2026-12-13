@@ -2,16 +2,8 @@ import { Panel } from "@/components/panel";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useEventEditContext } from "@/hooks/EventEditContext";
-import { foldAccents } from "@/lib/slug";
-import { __, sprintf } from "@wordpress/i18n";
-
-const cleanSlug = (value) =>
-  foldAccents(value)
-    .trim()
-    .toLowerCase()
-    .replace(/['"]/g, "")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
+import { cleanSlug, slugifyWhileTyping } from "@/lib/slug";
+import { __ } from "@wordpress/i18n";
 
 const trimSlash = (value) => String(value || "").replace(/^\/+|\/+$/g, "");
 
@@ -34,23 +26,27 @@ export function EventSlug() {
         type="text"
         id="event-slug"
         value={slugPath}
-        placeholder={__("Address", "eventkoi-lite")}
-        className="max-w-[422px]"
+        placeholder={__("event-name", "eventkoi-lite")}
+        className="w-full"
         onChange={(e) => {
+          // Keep a hyphen typed at the end; it is trimmed on blur instead.
           setEvent((prevState) => ({
             ...prevState,
-            slug: cleanSlug(e.target.value),
+            slug: slugifyWhileTyping(e.target.value),
           }));
         }}
+        onBlur={() => {
+          setEvent((prevState) => {
+            const slug = prevState?.slug;
+            if (!slug || cleanSlug(slug) === slug) {
+              return prevState;
+            }
+            return { ...prevState, slug: cleanSlug(slug) };
+          });
+        }}
       />
-      <div className="text-muted-foreground">
-        {__("Define the URL of your event", "eventkoi-lite")}
-        <br />
-        {sprintf(
-          /* translators: %s: example event URL. */
-          __("(e.g. %s)", "eventkoi-lite"),
-          exampleUrl
-        )}
+      <div className="text-muted-foreground break-words">
+        {exampleUrl}
       </div>
     </Panel>
   );

@@ -4,7 +4,9 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import * as React from "react";
 
+import { getEventkoiPortalContainer } from "@/lib/portal";
 import { cn } from "@/lib/utils";
+import { __ } from "@wordpress/i18n";
 
 const Dialog = DialogPrimitive.Root;
 
@@ -16,7 +18,9 @@ const dialogSheetClass =
 
 const DialogTrigger = DialogPrimitive.Trigger;
 
-const DialogPortal = DialogPrimitive.Portal;
+const DialogPortal = (props) => (
+  <DialogPrimitive.Portal container={getEventkoiPortalContainer()} {...props} />
+);
 
 const DialogClose = DialogPrimitive.Close;
 
@@ -55,7 +59,7 @@ const DialogContent = React.forwardRef(
           )}
         >
           <X className="h-5 w-5" />
-          <span className="sr-only">Close</span>
+          <span className="sr-only">{__("Close", "eventkoi-lite")}</span>
         </DialogPrimitive.Close>
       </DialogPrimitive.Content>
     </DialogPortal>

@@ -214,13 +214,108 @@ class Event {
 		}
 
 		$event_obj = new \EventKoi\Core\Event( $event_id );
-		foreach ( array_keys( $options ) as $field ) {
-			if ( isset( $event[ $field ] ) ) {
-				continue;
+
+		// A standard multi-date row must pin the selected-day context, or
+		// fields like event_datetime list every stored day on every expanded
+		// row. The row names its day directly, via its "-dayN" id suffix, or
+		// by its start timestamp matching a stored day.
+		$day_index = isset( $event['event_day'] ) && is_numeric( $event['event_day'] )
+			? absint( $event['event_day'] )
+			: null;
+		if ( null === $day_index && ! empty( $event['id'] ) && is_scalar( $event['id'] ) && preg_match( '/-day(\d+)$/', (string) $event['id'], $matches ) ) {
+			$day_index = absint( $matches[1] );
+		}
+		if ( null === $day_index ) {
+			$row_ts = absint( $event['instance_ts'] ?? ( $event['start_ts'] ?? 0 ) );
+			if ( $row_ts > 0 ) {
+				$days = get_post_meta( $event_id, 'event_days', true );
+				if ( is_array( $days ) ) {
+					foreach ( array_values( $days ) as $index => $day_row ) {
+						if ( empty( $day_row['start_date'] ) ) {
+							continue;
+						}
+						if ( abs( (int) strtotime( (string) $day_row['start_date'] ) - $row_ts ) <= 1 ) {
+							$day_index = (int) $index;
+							break;
+						}
+					}
+				}
 			}
-			$rendered = (string) $event_obj::render_meta( $field );
-			if ( '' !== $rendered ) {
-				$event[ $field ] = $rendered;
+		}
+
+		$had_day_context      = false;
+		$previous_day_context = null;
+		if ( null !== $day_index ) {
+			if ( empty( $GLOBALS['eventkoi_selected_event_day_context'] ) || ! is_array( $GLOBALS['eventkoi_selected_event_day_context'] ) ) {
+				$GLOBALS['eventkoi_selected_event_day_context'] = array();
+			}
+			$had_day_context      = array_key_exists( $event_id, $GLOBALS['eventkoi_selected_event_day_context'] );
+			$previous_day_context = $had_day_context ? $GLOBALS['eventkoi_selected_event_day_context'][ $event_id ] : null;
+
+			$GLOBALS['eventkoi_selected_event_day_context'][ $event_id ] = $day_index;
+		}
+
+		try {
+			foreach ( array_keys( $options ) as $field ) {
+				if ( isset( $event[ $field ] ) ) {
+					continue;
+				}
+				$rendered = (string) $event_obj::render_meta( $field );
+				if ( '' !== $rendered ) {
+					$event[ $field ] = $rendered;
+				}
+			}
+
+			// What the Event Data block's date display switches would show, kept
+			// only where it differs, so the editor can preview them.
+			if ( 'standard' === $event_obj::get_date_type() ) {
+				$switch_fields = array(
+					'all_dates'   => array( 'event_date', 'event_time', 'event_datetime' ),
+					'daily_times' => array( 'event_time', 'event_datetime' ),
+				);
+				$date_display  = array();
+
+				foreach ( $switch_fields as $switch => $fields ) {
+					$previous_display = $event_obj::set_display_options( array( $switch => true ) );
+					try {
+						foreach ( $fields as $field ) {
+							$rendered = (string) $event_obj::render_meta( $field );
+							if ( '' !== $rendered && ( ! isset( $event[ $field ] ) || $rendered !== $event[ $field ] ) ) {
+								$date_display[ $switch ][ $field ] = $rendered;
+							}
+						}
+					} finally {
+						$event_obj::set_display_options( $previous_display );
+					}
+				}
+
+				// The Date and Time field previews as plain text, and leaves a row
+				// it shows as all-day as it is, like the frontend does.
+				$previous_display = $event_obj::set_display_options( array( 'daily_times' => true ) );
+				try {
+					$daily_line = (string) $event_obj::render_daily_datetime();
+				} finally {
+					$event_obj::set_display_options( $previous_display );
+				}
+				$row_all_day = wp_validate_boolean( $event['allDay'] ?? false )
+					|| wp_validate_boolean( $event['all_day'] ?? false )
+					|| wp_validate_boolean( $event['event_days'][0]['all_day'] ?? false )
+					|| wp_validate_boolean( $event['recurrence_rules'][0]['all_day'] ?? false );
+				if ( '' !== $daily_line && ! $row_all_day ) {
+					$date_display['daily_times']['timeline'] = html_entity_decode( wp_strip_all_tags( $daily_line ), ENT_QUOTES, 'UTF-8' );
+				}
+
+				if ( $date_display ) {
+					$event['date_display'] = $date_display;
+				}
+			}
+		} finally {
+			if ( null !== $day_index ) {
+				if ( $had_day_context ) {
+					$GLOBALS['eventkoi_selected_event_day_context'][ $event_id ] = $previous_day_context;
+				} else {
+					unset( $GLOBALS['eventkoi_selected_event_day_context'][ $event_id ] );
+				}
 			}
 		}
 
@@ -246,6 +341,12 @@ class Event {
 		: ( isset( $event['wp_status'] ) ? sanitize_text_field( $event['wp_status'] ) : 'draft' );
 
 		$event_id = absint( $event['id'] ?? 0 );
+
+		// The hidden placeholder status only exists for an event nobody has
+		// filled in yet. Saving an existing event always makes it a real one.
+		if ( $event_id && 'auto-draft' === $status ) {
+			$status = 'draft';
+		}
 
 		// If no ID → create new event (auto-draft).
 		if ( ! $event_id ) {
@@ -280,6 +381,11 @@ class Event {
 		// EventKoi cap to a self-service "submitter" role retain ownership.
 		if ( ! self::user_can_edit_event( $event_id ) ) {
 			return new WP_Error( 'eventkoi_forbidden', __( 'You are not allowed to edit this event.', 'eventkoi-lite' ), array( 'status' => 403 ) );
+		}
+
+		// "Use the simple editor" on a description built in the block editor.
+		if ( ! empty( $event['clear_block_description'] ) ) {
+			\EventKoi\Core\Block_Description::clear( $event_id );
 		}
 
 		$query    = new SingleEvent( $event_id );
@@ -388,6 +494,9 @@ class Event {
 		$raw   = $event::get_meta();
 
 		$override = eventkoi_get_instance_override( $event_id, $timestamp );
+		if ( \EventKoi\Core\Event::is_locked_for_visitor( $event_id ) && is_array( $override ) ) {
+			$override = \EventKoi\Core\Event::strip_locked_fields( $override );
+		}
 		$merged   = is_array( $override )
 		? eventkoi_merge_instance_data( $raw, $override )
 		: $raw;
@@ -523,10 +632,12 @@ class Event {
 	 * their own events; users with WP's edit_others_posts or manage_options
 	 * can edit anything (preserves admin/editor flows).
 	 *
+	 * Public so the image upload endpoint can apply the same rule.
+	 *
 	 * @param int $event_id Event ID.
 	 * @return bool
 	 */
-	private static function user_can_edit_event( $event_id ) {
+	public static function user_can_edit_event( $event_id ) {
 		$event_id = absint( $event_id );
 		if ( ! $event_id ) {
 			return false;

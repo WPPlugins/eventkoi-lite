@@ -139,7 +139,37 @@ class Settings {
 			}
 		}
 
-		return rest_ensure_response( $settings );
+		return rest_ensure_response( self::client_settings( $settings ) );
+	}
+
+	/**
+	 * Settings as they may be sent to the browser.
+	 *
+	 * Used by both the read and the save response, so a save never hands back
+	 * more than a read would.
+	 *
+	 * @param array $settings Stored settings.
+	 * @return array
+	 */
+	private static function client_settings( array $settings ) {
+		// A site that ran Pro can still hold Stripe secrets; never send them.
+		if ( isset( $settings['stripe'] ) && is_array( $settings['stripe'] ) ) {
+			unset(
+				$settings['stripe']['secret_key'],
+				$settings['stripe']['test_secret_key'],
+				$settings['stripe']['live_secret_key']
+			);
+		}
+		unset( $settings['stripe_webhook'] );
+
+		// The private REST api_key signs write requests, so reading it requires
+		// the same capability that governs writing it. Holding an unrelated
+		// EventKoi capability must not hand out the site-wide signing secret.
+		if ( ! current_user_can( \EventKoi\Core\Permissions::cap_for_settings_key( 'api_key' ) ) ) {
+			unset( $settings['api_key'] );
+		}
+
+		return $settings;
 	}
 
 	/**
@@ -199,10 +229,16 @@ class Settings {
 		// Fallback: Update settings normally.
 		// Admin notification templates are rich HTML too; without them the save
 		// flattens the template to plain text (all formatting/paragraphs lost).
-		$html_keys = array( 'rsvp_email_template', 'ticket_email_template', 'refund_email_template', 'admin_sale_email_template', 'admin_rsvp_email_template', 'admin_ticket_email_template' );
+		$html_keys = array( 'rsvp_email_template', 'ticket_email_template', 'refund_email_template', 'reminder_email_template', 'admin_sale_email_template', 'admin_rsvp_email_template', 'admin_ticket_email_template' );
 
 		foreach ( $data as $key => $value ) {
 			if ( in_array( $key, array( 'api_key' ), true ) ) {
+				continue;
+			}
+
+			// User permissions are a Pro feature. Lite keeps applying the ones
+			// already saved but never changes them.
+			if ( \EventKoi\Core\Permissions::SETTINGS_KEY === $key ) {
 				continue;
 			}
 
@@ -225,8 +261,9 @@ class Settings {
 				$sanitized = $currency;
 			} elseif ( in_array( $key, $html_keys, true ) ) {
 				$sanitized = wp_kses( $value, \EventKoi\Core\Settings::get_email_template_allowed_tags() );
-			} elseif ( \EventKoi\Core\Permissions::SETTINGS_KEY === $key ) {
-				$sanitized = self::sanitize_user_permissions( $value );
+			} elseif ( in_array( $key, array( 'default_event_template', 'default_series_template', 'default_calendar_template' ), true ) ) {
+				// Template slugs: a post_name, "default", or empty for unset.
+				$sanitized = sanitize_key( (string) $value );
 			} else {
 				$sanitized = is_array( $value )
 				? array_map( 'sanitize_text_field', $value )
@@ -255,44 +292,9 @@ class Settings {
 			array(
 				'success'  => true,
 				'message'  => __( 'Settings updated successfully.', 'eventkoi-lite' ),
-				'settings' => $settings,
+				'settings' => self::client_settings( $settings ),
 			)
 		);
-	}
-
-	/**
-	 * Sanitize the user_permissions payload: a role-keyed map of capability
-	 * booleans. Strip anything outside the canonical cap catalog and never
-	 * persist administrator overrides.
-	 *
-	 * @param mixed $value Raw payload value.
-	 * @return array<string, array<string, bool>>
-	 */
-	private static function sanitize_user_permissions( $value ): array {
-		if ( ! is_array( $value ) ) {
-			return array();
-		}
-		$known = array_flip( \EventKoi\Core\Permissions::cap_keys() );
-		$out   = array();
-		foreach ( $value as $role => $caps ) {
-			$role = sanitize_key( (string) $role );
-			if ( '' === $role || 'administrator' === $role ) {
-				continue;
-			}
-			if ( ! is_array( $caps ) ) {
-				continue;
-			}
-			$role_caps = array();
-			foreach ( $caps as $cap => $granted ) {
-				$cap = sanitize_key( (string) $cap );
-				if ( ! isset( $known[ $cap ] ) ) {
-					continue;
-				}
-				$role_caps[ $cap ] = (bool) filter_var( $granted, FILTER_VALIDATE_BOOLEAN );
-			}
-			$out[ $role ] = $role_caps;
-		}
-		return $out;
 	}
 
 	/**

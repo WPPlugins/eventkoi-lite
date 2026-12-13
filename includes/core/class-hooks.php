@@ -68,6 +68,12 @@ class Hooks {
 		add_action( 'added_post_meta', array( __CLASS__, 'sync_event_has_location' ), 10, 4 );
 		add_action( 'updated_post_meta', array( __CLASS__, 'sync_event_has_location' ), 10, 4 );
 
+		// `_eventkoi_has_image` answers whether the event image shows, so page
+		// builders can show or hide a banner with "custom field is set". It is
+		// read live rather than stored, so it matches the Event Image wherever
+		// that image came from (picker, import or URL).
+		add_filter( 'get_post_metadata', array( __CLASS__, 'has_image_flag' ), 10, 4 );
+
 		add_action( 'eventkoi_after_events_deleted', array( __CLASS__, 'clear_recurring_cache_bulk' ) );
 		add_action( 'eventkoi_after_events_removed', array( __CLASS__, 'clear_recurring_cache_bulk' ) );
 		add_action( 'eventkoi_after_events_restored', array( __CLASS__, 'clear_recurring_cache_bulk' ) );
@@ -99,6 +105,13 @@ class Hooks {
 
 		if ( ! class_exists( '\EventKoi\Core\Event' ) ) {
 			return $excerpt;
+		}
+
+		// An excerpt written by hand outranks the one derived from the
+		// description, otherwise the event's own Excerpt field never shows.
+		$entered = get_post_field( 'post_excerpt', $post );
+		if ( ! empty( $entered ) ) {
+			return $entered;
 		}
 
 		try {
@@ -225,6 +238,7 @@ class Hooks {
 		$empty_title_placeholders = array(
 			'auto draft',
 			strtolower( (string) __( 'Auto Draft' ) ),
+			'untitled event',
 		);
 		if ( '' !== $title && ! in_array( strtolower( $title ), $empty_title_placeholders, true ) ) {
 			return false;
@@ -529,6 +543,34 @@ class Hooks {
 		}
 
 		return $results;
+	}
+
+	/**
+	 * Answer the `_eventkoi_has_image` flag for events.
+	 *
+	 * Returns '1' when the event shows an image (what the Event Image dynamic
+	 * tag renders) and '' when it does not, so builder conditional logic can
+	 * show or hide a banner on "is set" / "is not set". Nothing is stored, so events saved or imported
+	 * before this flag existed answer correctly too.
+	 *
+	 * @param mixed  $value     Short-circuit value, null to read the stored meta.
+	 * @param int    $object_id Post ID.
+	 * @param string $meta_key  Meta key being read.
+	 * @param bool   $single    Whether a single value was asked for.
+	 * @return mixed
+	 */
+	public static function has_image_flag( $value, $object_id, $meta_key, $single ) {
+		if ( '_eventkoi_has_image' !== $meta_key || 'eventkoi_event' !== get_post_type( $object_id ) ) {
+			return $value;
+		}
+
+		$has = Event::event_has_image( $object_id );
+
+		if ( $single ) {
+			return $has ? '1' : '';
+		}
+
+		return $has ? array( '1' ) : array();
 	}
 
 	/**
